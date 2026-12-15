@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="478" viewBox="0 48 1280 478" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#23659A"/></marker>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B2452F"/></marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker>
+    <style>
+      .panel { fill: #F6F7F9; stroke: #9AA1A9; stroke-width: 1.5; }
+      .box { fill: #FFFFFF; stroke: #3B4048; stroke-width: 1.6; }
+      .gate { fill: #EAF2FA; stroke: #23659A; stroke-width: 1.8; }
+      .ctl { fill: #FBEDEA; stroke: #B2452F; stroke-width: 1.8; }
+      .off { fill: #FFFFFF; stroke: #9AA1A9; stroke-width: 1.3; stroke-dasharray: 5 4; }
+      .pt { font-size: 22px; font-weight: 700; fill: #1F2328; }
+      .bt { font-size: 20px; font-weight: 700; fill: #1F2328; }
+      .tx { font-size: 17px; fill: #30353B; }
+      .fx { font-size: 20px; font-weight: 700; fill: #1F2328; }
+      .lb { font-size: 16px; fill: #23659A; font-weight: 700; }
+      .lr { font-size: 16px; fill: #B2452F; font-weight: 700; }
+      .data { stroke: #23659A; stroke-width: 2.6; fill: none; }
+      .fb { stroke: #B2452F; stroke-width: 2.4; fill: none; stroke-dasharray: 7 4; }
+      .gr { stroke: #555; stroke-width: 1.8; fill: none; }
+    </style>
+  </defs>
+
+  <rect x="0" y="48" width="1280" height="478" fill="#FFFFFF"/>
+
+  <!-- ===================== SERVER ===================== -->
+  <rect class="panel" x="20" y="58" width="572" height="412" rx="10"/>
+  <text class="pt" x="40" y="88">Server (GPU)</text>
+
+  <rect class="box" x="40" y="104" width="230" height="84" rx="8"/>
+  <text class="bt" x="56" y="134">Model worker</text>
+  <text class="tx" x="56" y="166">speech or video model</text>
+
+  <rect class="gate" x="330" y="104" width="242" height="84" rx="8"/>
+  <text class="bt" x="346" y="134">Generation gate</text>
+  <text class="fx" x="346" y="168">G − P<tspan dy="5" font-size="14">r</tspan><tspan dy="-5"> </tspan>&lt; H</text>
+
+  <rect class="box" x="40" y="240" width="230" height="84" rx="8"/>
+  <text class="bt" x="56" y="270">Server reserve</text>
+  <text class="tx" x="56" y="302">generated, not yet sent</text>
+
+  <rect class="gate" x="330" y="240" width="242" height="84" rx="8"/>
+  <text class="bt" x="346" y="270">Send gate</text>
+  <text class="fx" x="346" y="304">chunk end − P<tspan dy="5" font-size="14">r</tspan><tspan dy="-5"> </tspan>≤ W</text>
+
+  <rect class="ctl" x="40" y="372" width="532" height="78" rx="8"/>
+  <text class="bt" x="56" y="402">Epoch controller</text>
+  <text class="tx" x="56" y="432">stop the model, drop old chunks, start the new answer</text>
+
+  <!-- server internal arrows -->
+  <path class="data" d="M155 188 L155 236" marker-end="url(#ab)"/>
+  <text class="lb" x="164" y="218">chunks</text>
+  <path class="data" d="M270 282 L326 282" marker-end="url(#ab)"/>
+  <path class="fb" d="M330 146 L274 146" marker-end="url(#ar)"/>
+  <text class="lr" x="300" y="134" text-anchor="middle">run /</text>
+  <text class="lr" x="300" y="174" text-anchor="middle">pause</text>
+
+  <!-- ===================== NETWORK ===================== -->
+  <rect class="panel" x="626" y="58" width="210" height="412" rx="10"/>
+  <text class="pt" x="731" y="88" text-anchor="middle">Network</text>
+  <text class="tx" x="731" y="124" text-anchor="middle">QUIC (aioquic, Reno)</text>
+
+  <!-- ===================== CLIENT ===================== -->
+  <rect class="panel" x="870" y="58" width="390" height="412" rx="10"/>
+  <text class="pt" x="890" y="88">Client (phone / browser)</text>
+
+  <rect class="box" x="890" y="104" width="350" height="70" rx="8"/>
+  <text class="bt" x="906" y="132">Playout buffer</text>
+  <text class="tx" x="906" y="160">media delivered up to D</text>
+
+  <rect class="box" x="890" y="196" width="350" height="70" rx="8"/>
+  <text class="bt" x="906" y="224">Player</text>
+  <text class="tx" x="906" y="252">plays up to P; stalls when P = D</text>
+
+  <rect class="box" x="890" y="288" width="350" height="70" rx="8"/>
+  <text class="bt" x="906" y="316">Playback reporter</text>
+  <text class="tx" x="906" y="344">sends P every 50 ms</text>
+
+  <rect class="ctl" x="890" y="380" width="350" height="70" rx="8"/>
+  <text class="bt" x="906" y="408">User</text>
+  <text class="tx" x="906" y="436">interrupts: CANCEL + new prompt</text>
+
+  <!-- client internal -->
+  <path class="data" d="M1065 174 L1065 192" marker-end="url(#ab)"/>
+  <path class="gr" d="M1065 266 L1065 284" marker-end="url(#ag)"/>
+
+  <!-- ===================== CROSS ARROWS ===================== -->
+  <!-- media: send gate -> network -> buffer -->
+  <path class="data" d="M572 300 L856 300 L856 139 L886 139" marker-end="url(#ab)"/>
+  <text class="lb" x="640" y="258">media chunks</text>
+  <!-- reports: reporter -> network -> both gates -->
+  <path class="fb" d="M890 323 L612 323 L612 160 L576 160" marker-end="url(#ar)"/>
+  <path class="fb" d="M612 262 L576 262" marker-end="url(#ar)"/>
+  <text class="lr" x="640" y="368">P reports → P<tspan dy="5" font-size="13">r</tspan></text>
+  <!-- cancel: user -> network -> epoch controller -->
+  <path class="fb" d="M890 415 L576 415" marker-end="url(#ar)"/>
+  <text class="lr" x="640" y="406">CANCEL</text>
+
+  <rect class="box" x="640" y="270" width="182" height="74" rx="8"/>
+  <text class="bt" x="656" y="300">Link emulator</text>
+  <text class="tx" x="656" y="330">recorded LTE traces</text>
+
+  <!-- legend -->
+  <line class="data" x1="40" y1="500" x2="90" y2="500"/><text class="tx" x="100" y="506">media</text>
+  <line class="fb" x1="190" y1="500" x2="240" y2="500"/><text class="tx" x="250" y="506">feedback / control</text>
+  <text class="tx" x="460" y="506">G generated · D delivered · P played · P<tspan dy="5" font-size="13">r</tspan><tspan dy="-5"> </tspan>= last reported P</text>
+</svg>

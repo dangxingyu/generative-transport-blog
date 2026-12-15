@@ -1,0 +1,313 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Generative Transport · Xingyu Dang</title><link rel="stylesheet" href="style.css"></head><body><header class="top wrap"><a class="brand" href="https://dangxingyu.github.io/blog">← All posts</a><span class="draftmark">AI-assisted working draft · Not for submission</span></header>
+<main class="wrap">
+<div class="hero">
+  <p class="kicker">COS 561 · Systems project</p>
+  <h1>Generative Transport</h1>
+  <p class="dek">How far ahead should an AI generate when the user can interrupt at any moment?</p>
+  <p class="byline">Xingyu Dang · December 2026</p>
+  <nav class="contents" aria-label="Contents"><a href="#intro">Introduction</a><a href="#design">Design</a><a href="#recordings">Recordings</a><a href="#evaluation">Evaluation</a><a href="#conclusion">Conclusion</a></nav>
+</div>
+<section class="summary"><h2>TL;DR</h2><p>The most useful comparison turned out to be against a server that already limits what it sends. In the six video segments, adding a limit on generation reduced the worker time attributed to unwatched output from 9.57 to 5.41 seconds per interruption. The mean fraction of playback spent stalled was 4.34% before and 4.51% after. Both missed my 2% target.</p></section><section class="band" id="interactive"><h2 class="section-title">Interrupt the stream</h2><figure id="gt-interrupt" aria-label="Interactive illustration of speech discarded on interruption">
+<style>
+#gt-interrupt{--g-ink:#232722;--g-gray:#625f57;--g-hair:#d9d4c9;--g-soft:rgba(75,69,49,.06);--g-blue:#34678e;--g-orange:#b65d24;--g-marker:#28251e;--g-cursor:43.75%;--g-serif:var(--read,"Iowan Old Style",Georgia,serif);--g-ui:var(--sans,"Helvetica Neue",Arial,sans-serif);--g-code:var(--mono,"SF Mono",Menlo,monospace);color:var(--g-ink);margin:0 auto;width:100%;max-width:1120px;font:400 14px/1.4 var(--g-ui);font-variant-numeric:tabular-nums;container:gtclip / inline-size}
+#gt-interrupt *,#gt-interrupt *::after,#gt-interrupt *::before{box-sizing:border-box}
+#gt-interrupt .gt-wrap{--gt-label:clamp(114px,15cqi,174px);--gt-val:clamp(75px,9cqi,97px);--gt-gap:clamp(10px,1.9cqi,22px);border-block:1px solid var(--g-hair);padding:21px 0 17px}
+#gt-interrupt .gt-controls,#gt-interrupt .gt-buttons,#gt-interrupt .gt-legend,#gt-interrupt .gt-legend span,#gt-interrupt button{display:flex;align-items:center}
+#gt-interrupt .gt-controls{justify-content:space-between;gap:8px 18px;flex-wrap:wrap}
+#gt-interrupt .gt-heading{font:500 clamp(21px,3cqi,30px)/1.25 var(--g-serif);letter-spacing:-.028em;color:var(--g-ink);display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .28em}
+#gt-interrupt #gt-time{font-variant-numeric:tabular-nums lining-nums;font-weight:600;color:var(--g-ink);white-space:nowrap}
+#gt-interrupt .gt-buttons{gap:4px}
+#gt-interrupt button{appearance:none;cursor:pointer;gap:7px;min-height:36px;justify-content:center;border:0;border-radius:100px;letter-spacing:0;margin:0;font:500 13px/1 var(--g-ui);padding:9px 16px;background:var(--g-ink);color:#fffdf7;white-space:nowrap;box-shadow:none;touch-action:manipulation;text-transform:none}
+#gt-interrupt button:hover{background:#424740}
+#gt-interrupt button svg{width:13px;height:13px;flex:none;display:block;fill:currentColor;overflow:visible}
+#gt-interrupt #gt-reset{background:transparent;color:var(--g-gray);padding:9px 12px}
+#gt-interrupt #gt-reset:hover{background:var(--g-soft)}
+#gt-interrupt button:focus-visible,#gt-interrupt input:focus-visible{outline:2px solid var(--g-blue);outline-offset:3px}
+#gt-interrupt .gt-graph{position:relative;margin-top:15px}
+#gt-interrupt .gt-row{display:grid;grid-template-columns:var(--gt-label) minmax(0,1fr) var(--gt-val) var(--gt-val);column-gap:var(--gt-gap);align-items:center}
+#gt-interrupt .gt-titles{color:var(--g-gray);font-size:12px;letter-spacing:.006em;line-height:1.3}
+#gt-interrupt .gt-titles>span:not(:first-child){text-align:right}
+#gt-interrupt .gt-titles>span:first-child{font-style:italic}
+#gt-interrupt .gt-lane{min-height:78px}
+#gt-interrupt .gt-name{font-size:15px;font-weight:600;line-height:1.2}
+#gt-interrupt .gt-name small{display:block;margin-top:4px;color:var(--g-gray);font:400 12px/1.2 var(--g-ui)}
+#gt-interrupt .gt-val{color:var(--g-ink);text-align:right;white-space:nowrap;font:500 clamp(15px,1.8cqi,20px)/1.3 var(--g-code);letter-spacing:-.05em}
+#gt-interrupt .gt-val:last-child{color:var(--g-blue)}
+#gt-interrupt .gt-wave{position:relative;height:62px;display:block;padding:0;cursor:ew-resize;touch-action:pan-y;user-select:none;background:repeating-linear-gradient(90deg,rgba(101,92,69,.08) 0 1px,transparent 1px 25%);border-right:1px solid rgba(101,92,69,.08)}
+#gt-interrupt .gt-wave svg{display:block;width:100%;height:100%;overflow:visible;margin:0}
+#gt-interrupt .gt-led{display:block;position:absolute;z-index:2;top:4px;bottom:4px;left:calc(var(--g-cursor) - .75px);width:1.5px;background:var(--g-marker);box-shadow:0 0 0 1px rgba(255,253,248,.6);pointer-events:none}
+#gt-interrupt .gt-graph::after{content:"";position:absolute;top:30px;bottom:12px;height:auto;left:calc(var(--gt-label) + var(--gt-gap));right:calc(var(--gt-val)*2 + var(--gt-gap)*2);pointer-events:none;background:linear-gradient(90deg,transparent calc(var(--g-cursor) - .5px),var(--g-ink) calc(var(--g-cursor) - .5px) calc(var(--g-cursor) + .5px),transparent calc(var(--g-cursor) + .5px));opacity:.42}
+#gt-interrupt .gt-scrub{position:relative;padding:0;height:48px;cursor:ew-resize}
+#gt-interrupt .gt-scale{display:flex;justify-content:space-between;align-items:center;line-height:1;color:var(--g-gray);font:400 11px/1 var(--g-code);pointer-events:none}
+#gt-interrupt .gt-scale span{position:relative;width:0;display:flex;justify-content:center;white-space:nowrap}
+#gt-interrupt .gt-scale span:first-child{justify-content:flex-start}
+#gt-interrupt .gt-scale span:last-child{justify-content:flex-end}
+#gt-interrupt input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;border:0;outline-offset:1px;border-radius:0;box-shadow:none;cursor:pointer;margin:0;height:34px;display:block;width:100%;padding:0;min-width:0}
+#gt-interrupt input[type=range]::-webkit-slider-runnable-track{background:linear-gradient(to right,currentColor 0 var(--done),var(--g-hair) var(--done) 100%);height:2px}
+#gt-interrupt input[type=range]::-moz-range-track{background:linear-gradient(to right,currentColor 0 var(--done),var(--g-hair) var(--done) 100%);height:2px}
+#gt-interrupt input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;height:14px;width:14px;border:0;border-radius:50%;background:currentColor;box-shadow:0 0 0 2px var(--gt-paper,#faf8f1);margin-top:-6px}
+#gt-interrupt input[type=range]::-moz-range-thumb{height:14px;width:14px;border:0;border-radius:50%;background:currentColor;box-shadow:0 0 0 2px var(--gt-paper,#faf8f1)}
+#gt-interrupt #gt-t{position:absolute;left:-7px;width:calc(100% + 14px);top:12px;color:var(--g-ink);--done:var(--g-cursor);cursor:ew-resize}
+#gt-interrupt #gt-t::-webkit-slider-thumb{border-radius:3px 3px 8px 8px;box-shadow:none}
+#gt-interrupt #gt-t::-moz-range-thumb{border-radius:3px 3px 8px 8px;box-shadow:none}
+#gt-interrupt .gt-legend{gap:7px 20px;flex-wrap:wrap;justify-content:center;margin:13px 0 20px;color:var(--g-gray);font-size:12.5px;line-height:1.25}
+#gt-interrupt .gt-legend span{gap:7px}
+#gt-interrupt .gt-legend i{display:block;width:13px;height:11px;background:var(--c);clip-path:polygon(0 34%,15% 34%,15% 66%,0 66%,0 34%,29% 34%,29% 2%,44% 2%,44% 98%,29% 98%,29% 34%,58% 34%,58% 16%,73% 16%,73% 84%,58% 84%,58% 34%,86% 34%,86% 32%,100% 32%,100% 68%,86% 68%,86% 34%)}
+#gt-interrupt .gt-legend span:last-child i{background:repeating-linear-gradient(90deg,#989487 0 2px,transparent 2px 5px);height:2px;clip-path:none}
+#gt-interrupt .gt-faders{display:grid;grid-template-columns:1fr 1fr;gap:clamp(12px,6cqi,68px);padding:14px 0 4px;border-top:1px solid var(--g-hair)}
+#gt-interrupt .gt-knob{min-width:0;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:4px 12px;font:500 14px/1.28 var(--g-ui)}
+#gt-interrupt .gt-knob em{font:italic 1.1em var(--g-serif);padding-left:.1em}
+#gt-interrupt .gt-knob output{min-width:4ch;font:500 13px/1 var(--g-code);white-space:nowrap}
+#gt-interrupt .gt-knob input{color:inherit}
+#gt-interrupt .gt-summary{margin:11px 0 0;font:400 clamp(15px,1.92cqi,18px)/1.46 var(--g-serif);color:var(--g-ink);text-wrap:pretty}
+#gt-interrupt .gt-summary b{font-weight:600}
+#gt-interrupt .gt-caption{margin:10px 0 0;max-width:none;display:block;color:var(--g-gray);font:400 13px/1.52 var(--g-ui);text-wrap:pretty}
+#gt-interrupt .gt-caption b{font-weight:600;color:var(--g-ink)}
+@container gtclip (max-width:780px){
+#gt-interrupt .gt-knob{grid-template-columns:1fr auto;row-gap:0}
+#gt-interrupt .gt-knob input{grid-column:1 / -1;grid-row:2}
+#gt-interrupt .gt-lane{min-height:68px}
+}
+@container gtclip (max-width:620px){
+#gt-interrupt .gt-controls{row-gap:12px}
+#gt-interrupt .gt-buttons{gap:0}
+#gt-interrupt button{font-size:12px;padding:8px 11px}
+#gt-interrupt .gt-graph{margin-top:10px}
+#gt-interrupt .gt-graph::after{display:none}
+#gt-interrupt .gt-row{grid-template-columns:minmax(0,1fr) clamp(72px,17cqi,90px) clamp(66px,19cqi,85px);column-gap:8px;row-gap:2px}
+#gt-interrupt .gt-titles{font-size:11.5px;margin-bottom:6px}
+#gt-interrupt .gt-scrub{grid-column:1 / -1;grid-row:1;height:53px;margin-inline:3px}
+#gt-interrupt .gt-lane{padding:9px 0 7px;min-height:0}
+#gt-interrupt .gt-lane:not(:last-child){border-bottom:1px solid var(--g-soft)}
+#gt-interrupt .gt-wave{grid-column:1 / -1;grid-row:2;height:46px;margin-inline:3px}
+#gt-interrupt .gt-led{top:-1px;bottom:-1px}
+#gt-interrupt .gt-name{font-size:14px}
+#gt-interrupt .gt-name small{display:none}
+#gt-interrupt .gt-legend{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;margin:11px 0 17px}
+#gt-interrupt .gt-faders{gap:7px;padding-top:13px;grid-template-columns:1fr}
+#gt-interrupt .gt-knob{grid-template-columns:125px 1fr 55px;gap:10px;font-size:13px}
+#gt-interrupt .gt-knob input{grid-column:2;grid-row:1}
+#gt-interrupt .gt-knob output{text-align:right;font-size:12px}
+#gt-interrupt .gt-caption{font-size:12.5px}
+}
+@media print{#gt-interrupt{break-inside:avoid}#gt-interrupt .gt-buttons,#gt-interrupt input{display:none!important}#gt-interrupt .gt-knob output{grid-column:3}#gt-interrupt .gt-scrub{height:18px}#gt-interrupt .gt-graph::after{display:none}}
+</style>
+<div class="gt-wrap">
+  <div class="gt-controls">
+    <div class="gt-heading"><span id="gt-verb">You interrupt after</span><output id="gt-time" for="gt-t">7.0 s</output></div>
+    <div class="gt-buttons">
+      <button type="button" id="gt-go"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1 14 8 3 15Z"/></svg><span>Play to cut</span></button>
+      <button type="button" id="gt-reset">Reset</button>
+    </div>
+  </div>
+  <div class="gt-graph">
+    <div class="gt-row gt-titles">
+      <span>Drag to interrupt</span>
+      <div class="gt-scrub">
+        <div class="gt-scale" aria-hidden="true"><span>0</span><span>4</span><span>8</span><span>12</span><span>16 s</span></div>
+        <input type="range" id="gt-t" min="0" max="16" step="0.1" value="7" aria-label="Interrupt after this many seconds of speech">
+      </div>
+      <span>Unheard</span><span>Of it, sent</span>
+    </div>
+    <div class="gt-row gt-lane"><div class="gt-name">Eager<small>No gates</small></div><div class="gt-wave" aria-hidden="true"></div><span class="gt-val">9.0 s</span><span class="gt-val">9.0 s</span></div>
+    <div class="gt-row gt-lane"><div class="gt-name">Window only<small>Send gate</small></div><div class="gt-wave" aria-hidden="true"></div><span class="gt-val">9.0 s</span><span class="gt-val">1.0 s</span></div>
+    <div class="gt-row gt-lane"><div class="gt-name">Both gates<small>Generative Transport</small></div><div class="gt-wave" aria-hidden="true"></div><span class="gt-val">3.0 s</span><span class="gt-val">1.0 s</span></div>
+  </div>
+  <div class="gt-legend" aria-hidden="true">
+    <span><i style="--c:var(--g-ink)"></i>Heard</span>
+    <span><i style="--c:var(--g-blue)"></i>Sent, unheard</span>
+    <span><i style="--c:var(--g-orange)"></i>Generated, unsent</span>
+    <span><i></i>Not generated</span>
+  </div>
+  <div class="gt-faders">
+    <label class="gt-knob" for="gt-w" style="color:var(--g-blue)"><span>Send window <em>W</em></span><input id="gt-w" type="range" min="1" max="6" step="0.5" value="1"><output id="gt-w-text" for="gt-w">1.0 s</output></label>
+    <label class="gt-knob" for="gt-h" style="color:var(--g-orange)"><span>Generation credit <em>H</em></span><input id="gt-h" type="range" min="1" max="6" step="0.5" value="3"><output id="gt-h-text" for="gt-h">3.0 s</output></label>
+  </div>
+  <p class="gt-summary" aria-live="polite" aria-atomic="true">The window keeps <b>8.0 s</b> off the network. The generation gate avoids making <b>6.0 s</b> of speech.</p>
+</div>
+<figcaption class="gt-caption"><b>Illustration, not a measurement.</b> A 16-second reply, generated in one-second steps at 2.5× playback speed. The link delivers at 2× and playback starts with one second buffered. Here the server knows the playhead instantly. “Sent” counts audio handed to the transport, including audio still in transit.</figcaption>
+<script>
+(()=>{
+  const root=document.getElementById('gt-interrupt');
+  const $=sel=>root.querySelector(sel), all=sel=>[...root.querySelectorAll(sel)];
+  const t=$('#gt-t'), H=$('#gt-h'), W=$('#gt-w'), player=$('#gt-go');
+  const f=x=>x.toFixed(1)+' s';
+  // Integer ticks, 10 ms apiece. The generator emits 1 s after 400 ms.
+  // As in render_v3_method_animation.py, the player starts once 1 s
+  // arrives, after 400 ms + 500 ms. W,H >= 1 s; no stalls in this toy.
+  function model(credit,windowSec){
+    let g=0,s=0,d=0,p=0,finish=40,playing=false;
+    const samples=[];
+    for(let wall=0;wall<=1690;wall++){
+      if(wall>0)d=Math.min(s,d+2);
+      if(playing)p=Math.min(d,p+1);
+      if(d>=100)playing=true;
+      if(wall===finish){g+=100;finish=null}
+      if(finish===null && g<1600 && g-p<100*credit)finish=wall+40;
+      s=Math.min(g,Math.floor((p+windowSec*100)/10)*10);
+      if(playing && p%10===0)samples[p/10]={p:p/100,s:s/100,g:g/100};
+    }
+    return samples;
+  }
+  // The same stylized amplitude envelope on each row, not a speech recording.
+  let seed=56;
+  const rand=()=>((seed=seed*16807%2147483647)/2147483647);
+  let path='',x=0;
+  while(x<320){
+    const count=4+Math.floor(rand()*8),power=9+19*rand();
+    for(let j=0;j<count && x<320;j++,x++){
+      const a=1.15+power*Math.sin(Math.PI*(j+.5)/count)**.65*(.45+.55*rand());
+      path+='M'+(x*5+2.5)+' '+(31-a).toFixed(1)+'v'+(a*2).toFixed(1);
+    }
+    for(let j=0,gap=Math.floor(rand()*5);j<gap && x<320;j++,x++)path+='M'+(x*5+2.5)+' 30v2';
+  }
+  const waves=all('.gt-wave'),cols=['var(--g-ink)','var(--g-blue)','var(--g-orange)'];
+  const rows=waves.map((wave,i)=>{
+    let svg='<svg viewBox="0 0 1600 62" preserveAspectRatio="none" aria-hidden="true"><defs><path id="gt-aud'+i+'" d="'+path+'" fill="none" stroke-width="3.3" stroke-linecap="round"/></defs><path class="gt-dots" d="M0 31H1600" stroke="#a6a190" stroke-width="2" stroke-dasharray="5 10"/>';
+    cols.forEach((c,j)=>{
+      const key='gt-look-'+i+'-'+j;
+      svg+='<clipPath id="'+key+'"><rect height="62"/></clipPath><g clip-path="url(#'+key+')"><rect width="1600" height="62" fill="'+c+'" opacity="'+[.035,.09,.08][j]+'"/><use href="#gt-aud'+i+'" stroke="'+c+'"/></g>';
+    });
+    wave.innerHTML=svg+'</svg><i class="gt-led"></i>';
+    return {regions:[...wave.querySelectorAll('clipPath rect')],dots:wave.querySelector('.gt-dots'),vals:[...wave.parentElement.querySelectorAll('.gt-val')]};
+  });
+  let data,frame=0,target=70;
+  function rebuild(){
+    for(const k of [H,W]){
+      $('#'+k.id+'-text').textContent=f(+k.value);
+      k.style.setProperty('--done',((+k.value-1)*20)+'%');
+      k.setAttribute('aria-valuetext',f(+k.value));
+    }
+    data=[model(Infinity,Infinity),model(Infinity,+W.value),model(+H.value,+W.value)];
+  }
+  function render(step){
+    t.value=step/10;t.setAttribute('aria-valuetext',f(step/10));
+    root.style.setProperty('--g-cursor',step/1.6+'%');
+    $('#gt-time').textContent=f(step/10);
+    $('#gt-verb').textContent=frame?'You’ve heard':step===160?'You finish the reply in':'You interrupt after';
+    const states=data.map(a=>a[step]);
+    rows.forEach((row,j)=>{
+      const {p,s,g}=states[j],cuts=[0,p,s,g];
+      row.regions.forEach((r,k)=>{r.setAttribute('x',cuts[k]*100);r.setAttribute('width',Math.max(0,cuts[k+1]-cuts[k])*100)});
+      row.dots.setAttribute('d','M'+g*100+' 31H1600');
+      row.vals[0].textContent=f(g-p);row.vals[1].textContent=f(s-p);
+    });
+    if(frame)return;
+    const [e,w,b]=states, saved=e.s-w.s, skipped=e.g-b.g;
+    const say=$('.gt-summary');
+    if(step===160)say.textContent='The whole reply plays. No policy discards any speech.';
+    else if(saved<.001 && skipped<.001)say.textContent='All three policies have made and sent the same amount. Try an earlier cut or smaller limits.';
+    else say.innerHTML=(saved>.001?'The window keeps <b style="color:var(--g-blue)">'+f(saved)+'</b> off the network. ':'The window alone saves no traffic at this cut. ')+(skipped>.001?'The generation gate avoids making <b style="color:var(--g-orange)">'+f(skipped)+'</b> of speech.':'The generation gate hasn’t saved any work at this cut.');
+  }
+  function stop(step){
+    if(frame)cancelAnimationFrame(frame);
+    frame=0;target=step;player.querySelector('span').textContent=step?'Play to cut':'Play reply';
+    player.querySelector('path').setAttribute('d','M3 1 14 8 3 15Z');
+    render(step);
+  }
+  function play(){
+    if(frame){stop(Math.round(+t.value*10));return;}
+    if(!target)target=160;
+    const start=performance.now();
+    player.querySelector('span').textContent='Interrupt';
+    player.querySelector('path').setAttribute('d','M2 2H14V14H2Z');
+    $('.gt-summary').textContent='Watch the right edge of each waveform. Interrupt now, or let playback reach '+f(target/10)+'.';
+    let last=0;
+    const tick=now=>{
+      const step=Math.max(0,Math.round((now-start)/100));
+      if(step>=target){stop(target);return;}
+      if(step!==last){render(step);last=step;}
+      frame=requestAnimationFrame(tick);
+    };
+    frame=requestAnimationFrame(tick);render(0);
+  }
+  t.addEventListener('input',()=>stop(Math.round(+t.value*10)));
+  for(const k of [H,W])k.addEventListener('input',()=>{rebuild();render(Math.round(+t.value*10))});
+  waves.forEach(wave=>{
+    function seek(ev){
+      const r=wave.getBoundingClientRect();
+      stop(Math.round(160*Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width))));
+    }
+    wave.addEventListener('pointerdown',ev=>{if(!ev.isPrimary||ev.button!==0)return;wave.setPointerCapture(ev.pointerId);seek(ev)});
+    wave.addEventListener('pointermove',ev=>{if(wave.hasPointerCapture(ev.pointerId))seek(ev)});
+  });
+  player.addEventListener('click',play);
+  $('#gt-reset').addEventListener('click',()=>{H.value=3;W.value=1;rebuild();stop(70)});
+  rebuild();stop(70);
+})();
+</script>
+</figure>
+<p class="note figure-n"><b>Figure 1.</b> Interactive illustration; adjust when the user interrupts and how far the policies look ahead.</p></section><section class="prose" id="intro"><h2>How much of an answer should we make?</h2><p>Two video servers sent the same amount of video. One of them generated an extra clip that nobody watched.</p><p>This happened on the fifth prompt change in my experiment. The viewer had watched about 12.15 seconds of the current scene. Both servers had handed QUIC the first 13.6 seconds. Neither player had stalled. If I had logged only playback and bytes, I would have concluded that the two policies did roughly the same thing.</p><p>The difference was sitting on the server. One had generated through 23.6 seconds, the other through 17.7. When the viewer changed the prompt, both threw away everything past the playhead. The first server had spent an extra round of generation on four GB200s to get exactly the same amount of video onto the screen.</p><p>Why generate a clip before anyone asks for it? In this experiment the model took about four seconds to produce just under six seconds of video. If I wait until you finish watching the first clip to start making the second, you get four seconds of dead air. I have to guess that you will want more of the same scene. The question is how much to bet on that guess.</p><p>A voice assistant makes the same bet. In one of the calls below, the caller asks how to get through airport security, then cuts in to ask what to pack. The assistant can stop playing the old answer almost immediately. By then it may have synthesized the rest of the answer, sent it across a cellular link, or both. Even perfect interruption detection would leave that work on the bill.</p><p>I built <strong>Generative Transport</strong> to make two decisions separately: when to run the model again, and when to release another chunk to the network. Both use one number from the player: how much of this particular answer has played. The difference between the two decisions is useful. I can keep the next clip ready on the server in case generation slows down, without putting the whole clip in front of the next reply on the network.</p></section><figure class="hero-plate research-figure">
+    <svg viewBox="0 0 558 332" role="img" aria-labelledby="hero-svg-title hero-svg-desc">
+      <title id="hero-svg-title">How far ahead each policy gets before a steer</title>
+      <desc id="hero-svg-desc">In one steer from the matched video run, the measured playhead is about 12.15 seconds. Eager produces and submits 29.5 seconds, window only produces 23.6 and submits 13.6, and both gates produce 17.7 and submit 13.6 seconds.</desc>
+      <defs><pattern id="reservePattern" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(28)"><path d="M0 0v6" stroke="#c8661a" stroke-width="2"/></pattern></defs>
+      <text x="18" y="27" fill="#17282a" font-family="Georgia,serif" font-size="21">At one interruption</text><text x="18" y="48" fill="#4f5f5b" font-size="11" letter-spacing="1.8">MEASURED MEDIA POSITIONS · VIDEO STEER 5</text>
+      <path d="M99 83v171m75-171v171m75-171v171m75-171v171m75-171v171m75-171v171" stroke="#c6c0b2" stroke-dasharray="2 4"/>
+      <g fill="#17282a" font-size="12"><text x="18" y="107">Eager</text><text x="18" y="164">Window only</text><text x="18" y="221">Both gates</text></g>
+      <g fill="#3b4350"><rect x="99" y="91" width="182.25" height="23"/><rect x="99" y="148" width="182.25" height="23"/><rect x="99" y="205" width="182.25" height="23"/></g>
+      <g fill="#1f5db8"><rect x="281.25" y="91" width="260.25" height="23"/><rect x="281.25" y="148" width="21.75" height="23"/><rect x="281.25" y="205" width="21.75" height="23"/></g>
+      <rect x="303" y="148" width="150" height="23" fill="#f5dfcd"/><rect x="303" y="148" width="150" height="23" fill="url(#reservePattern)"/>
+      <rect x="303" y="205" width="61.5" height="23" fill="#f5dfcd"/><rect x="303" y="205" width="61.5" height="23" fill="url(#reservePattern)"/>
+      <path d="M281.25 78v177" stroke="#17282a" stroke-width="1.6" stroke-dasharray="4 3"/><text x="281.25" y="71" text-anchor="middle" fill="#17282a" font-size="11">user steers</text>
+      <g fill="#4f5f5b" font-size="11"><text x="99" y="269" text-anchor="middle">0</text><text x="174" y="269" text-anchor="middle">5</text><text x="249" y="269" text-anchor="middle">10</text><text x="324" y="269" text-anchor="middle">15</text><text x="399" y="269" text-anchor="middle">20</text><text x="474" y="269" text-anchor="middle">25 s</text></g>
+      <rect x="19" y="297" width="13" height="10" fill="#3b4350"/><rect x="126" y="297" width="13" height="10" fill="#1f5db8"/><rect x="280" y="297" width="13" height="10" fill="#f5dfcd"/><rect x="280" y="297" width="13" height="10" fill="url(#reservePattern)"/>
+      <g fill="#4f5f5b" font-size="11"><text x="39" y="306">Played</text><text x="146" y="306">Submitted, not played</text><text x="300" y="306">Generated, not submitted</text></g>
+    </svg>
+    <figcaption><b>Figure 2.</b> One interruption from the matched video run, not an average.</figcaption>
+  </figure><section class="prose" id="related"><h2>Related work</h2><h3>Who decides what to make next?</h3><p>A useful place to start is a video you can swipe away. <a href="https://www.usenix.org/conference/nsdi23/presentation/li-zhuqi">Dashlet</a> uses statistics about when people swipe to decide which chunks of short videos to download first and at what bitrate. If you might leave in a second, downloading the beginning of the next video can be a better use of the link than downloading the end of this one. I have the same uncertainty about how much of the current answer will play. The complication is that I often don&#x27;t know what the next answer will be. Until the caller asks about packing, there is no particular packing advice to prefetch. One way to prepare for that question is to leave the GPU available.</p><p>There is also a good reason to pace a stream even if nobody interrupts. <a href="https://www.usenix.org/conference/atc12/technical-sessions/presentation/ghobadi">Trickle</a> studied how bursts of YouTube traffic stress queues and used TCP to limit the rate at which a server sends video. Here the application can create a burst every time the model finishes a clip. A send window addresses that problem directly. I keep it as a baseline because otherwise it would be easy to attribute the benefit of pacing to a change in how the model runs.</p><p>On the serving side, <a href="https://arxiv.org/abs/2404.16283">Andes</a> schedules language model requests with an eye toward when the reader sees the first token and how smoothly the rest arrive. Speech and video give me a particularly convenient measure of consumption. I don&#x27;t need to infer how fast somebody reads. A player already tracks which sample or frame comes next, including the time it loses to a stall.</p><p><a href="https://arxiv.org/abs/2607.25792">The Model in the Middle</a> makes the broader case for sharing information across inference, transport and playback in real-time AI systems. I study one specific path back through that system: from the client playhead to the next model invocation. This makes a small experiment possible. Give two servers the same playback reports and send window, let only one use those reports to pause generation, and count how much work each one throws away.</p></section><section id="design" class="prose">
+<p class="eyebrow">02 / Design</p>
+<h2>Two gates, one playback clock</h2>
+<p>The player knows something that the GPU and the network do not: how far the user actually got. A packet can be acknowledged before the player has rendered it. Ten seconds of audio can be ready at the server while the listener is still on the first sentence. I use the player’s position as the common reference for both limits, measuring ahead in seconds of media rather than packets or wall-clock seconds.</p>
+<dl class="cursors">
+<div><dt>P</dt><dd><b>Played.</b> The present point in the user’s session. It advances at playback speed when the next piece is ready and stops during a stall.</dd></div>
+<div><dt>D</dt><dd><b>Delivered.</b> The end of the contiguous prefix available to the player. A later chunk can arrive without moving this point if there is a hole before it.</dd></div>
+<div><dt>S</dt><dd><b>Submitted.</b> The end of the prefix handed to QUIC. Handing a chunk to a transport library does not mean all its bytes have gone on the wire.</dd></div>
+<div><dt>G</dt><dd><b>Generated.</b> The end of the media produced by the worker. Work inside a generation step is not added to this cursor until the step yields media.</dd></div>
+</dl>
+<p>These positions let us read the whole pipeline at once. <var>D–P</var> is immediately playable buffer. <var>S–D</var> is outstanding media in delivery, including anything still queued after submission. <var>G–S</var> is material waiting on the server, already paid for in compute but not yet handed to QUIC. A large value of <var>G</var> does not imply the client is safe from stalls; the cushion has to be on the correct side of whichever stage slows down.</p>
+<p>Every 50 ms the client reports its playback and delivery positions. Let <var>P̂</var> denote the latest played position the server has heard, rather than a prediction of where the client must be now. A report grants no fixed number of packets or tokens: it advances the reference against which the next step and chunk are checked.</p>
+<div class="rule-grid"><div><small>01 · COMPUTE</small><strong>G − P̂ &lt; H</strong><span>Start another model step</span></div><div><small>02 · DELIVERY</small><strong>chunk end − P̂ ≤ W</strong><span>Submit the next chunk to QUIC</span></div></div>
+<p><var>H</var> and <var>W</var> address different slowdowns. With some generated media held at the server, a slow model step need not starve an otherwise healthy link. With some already delivered media in the player, a temporary drop in link capacity need not stall playback. The first gate limits how far the worker can run ahead; the second limits how much unplayed media we give the transport. Turning off only the first gate produces the window-only control used below.</p>
+<p>The distinction matters at an interruption. Window-only can have a modest downstream queue and still leave the GPU producing material no one will use. Conversely, pausing the GPU without limiting delivery can put the entire generated reserve on the network before the user has heard it. The two gates let me decide separately how much insurance to hold on the server and how much to send to the client.</p>
+<h3>A credit grants a step, not a fraction of a step</h3>
+<p>Checking the compute rule before starting an indivisible step means that <var>H</var> is a threshold for admission, not a hard bound on generated media. If a step is allowed just below the threshold, its output can put <var>G</var> beyond <var>P̂ + H</var>. In the continuous idealization this distinction vanishes; in video it is central. A clip can represent nearly six seconds of playback, and much of the next clip’s wall-clock cost comes before any of its media is available to send.</p>
+<p>For example, suppose a worker is keeping just slightly ahead of playback after one clip. If the scheduler waits for the lead to get very small before starting the next one, the player can run out of media during that step even on a link with plenty of capacity. Simply adding more delivery window cannot make those frames exist sooner. Raising <var>H</var> starts the step earlier. At some point, however, raising it further mostly produces frames that will be discarded at the next steer. This is why the measured video results compare multiple values of <var>H</var>, including a value below one clip and two values above it.</p>
+<p><var>W</var> has a different edge case. The sender checks the end of the next chunk, not the start. A chunk that does not fit waits wholesale, even when a fraction of it would fit. The experimental transport uses small chunks so the pacing granularity is much finer than the video generation step. They are different units: a request to the model can supply a set of chunks to the sender.</p>
+<h3>Cancel the epoch, not just the player</h3>
+<p>Every response to a prompt gets an epoch number. When the user speaks over an answer or changes the video prompt, the client can locally stop consuming the old epoch without waiting a round trip. It reports the interruption and the new prompt to the server. There, pending generation is stopped at a supported safe point; the server drops old chunks that have not been submitted; and it resets tracked old streams where applicable. A late chunk is still tagged with the old epoch, so the player knows to ignore it. The new response has a separate media timeline.</p>
+<p>This separates three things a cancellation can and cannot do. It can prevent future generation, discard media still on the server, and keep stale media out of the player. It cannot return GPU time already spent, take back bytes already sent, or preempt arbitrary operations inside a model. A steer during a video denoising step therefore takes effect at the next checkpoint the worker supports. The steady-state gates are what reduce the amount of irreversible work in the first place.</p>
+<h3>Picking the cushions</h3>
+<p>Choosing <var>H</var> is a question about how long generation might leave the player without new material. Choosing <var>W</var> is a question about how long delivery might leave it without new material. Both are informed by how quickly the reserve drains at normal playback, and neither can fix an insufficient long-run supply rate. If a model stays slower than playback, or a stream consistently requires more bitrate than the link can deliver, finite lookahead only postpones the stall. The system would need another action, such as lowering video quality or bitrate.</p>
+<p>In the live speech runs I size the credit from observed step time, using a bounded rule that increases the credit for slower steps. It does not predict what the next prompt will cost. In video I use fixed credits and show how their behavior changes around the clip size. The repo also contains analytical sizing and interruption-hazard experiments. Those help explain the tradeoff, but the headline comparison does not depend on a learned interruption predictor or clairvoyant knowledge of the trace.</p>
+<p>Reporting delay makes the server’s reference conservative while a player is advancing. It can reduce the cushion the client actually sees even when the configured limit stays the same. The implementation does not treat a static <var>H</var> and <var>W</var> as guarantees of a particular stall rate. The outcome still depends on the model, link, packet and frame sizes, interruption timing, and the feedback loop that links all of them.</p>
+</section>
+
+<section id="implementation" class="prose">
+<p class="eyebrow">03 / Implementation</p>
+<h2>From the player back to the GPU</h2>
+<p>The prototype is an application built over aioquic with Reno. QUIC still owns packet-level transmission, retransmission, and congestion control. Generative Transport admits work and releases chunks <em>above</em> that code. This is why a send gate remains meaningful even with QUIC: congestion control can regulate the network traffic produced by the application, but it does not tell the model when it should stop generating future speech.</p>
+<figure class="wide architecture"><img src="assets/architecture.svg" alt="Pipeline: player reports played position to the server, which gates generation and chunk submission separately" loading="lazy"><figcaption>Implementation map from the repository. Playback feedback applies to both gates; media delivery and the control path use the existing QUIC transport.</figcaption></figure>
+<p>The worker interface has three relevant operations: reset for a new epoch, produce a step of media, and request cancellation. The generation loop checks the policy before handing a step to the worker. The send loop takes chunks from the generated reserve only when the delivery rule permits them. Keeping the loops separate lets the worker be idle while already generated media drains into the network, or lets the link be idle while a model is still working on its next step.</p>
+<p>A gate that withholds work is useful only if the backend actually stops. Sleeping in the sender while the model continues generating would relieve network pressure but reproduce the window-only compute cost. In the real-worker implementation, pausing means not launching another model step; cached model state can stay resident. That is a tradeoff on a shared GPU: holding the state can save recomputation later but does not release all of the memory. In the video pause checks, the result files record no forward passes during five observed hold intervals. This is evidence about those checks, not a claim that every idle machine has zero power use or that pause is free in a multiplexed system.</p>
+<p>Model-step boundaries also differ across backends. In the speech path the stream yields chunks of the model’s own 24 kHz waveform. In the video path a worker on four GB200s produces a much larger unit of media, which the transport can divide for streaming. Where a worker offers a cooperative stop inside that unit, the server can request a cancellation rather than waiting for the complete clip to be handed back. In both cases the epoch check also sits at the media boundary, so abandoning an answer does not rely entirely on timely cancellation of an outstanding GPU call.</p>
+<p>The transport uses a control stream for session state and separate unidirectional streams for media chunks. This makes it possible to reset old-epoch media without closing the connection and lets chunks arrive independently; it does not make their playback independent. The player advances <var>D</var> through contiguous media and advances <var>P</var> only as that media is consumed. A delivery hole ahead of <var>P</var> therefore still produces a stall even if a later chunk reaches the client first.</p>
+<p>To measure this on a controlled link, I put a UDP emulator between the client and server. It replays a capacity trace and supplies latency, a finite queue, and loss behavior. The evaluation has distinct settings: real GPU workers over an emulated link, a backend stress test, and separate recorded examples for showing the experience. A link replay is repeatable and makes it possible to pair policies on the same conditions. It is not a deployment with live mobile users, and the recorded demos are not additional independent samples.</p>
+<p>Finally, I keep the accounting stage-specific. Generated-but-unplayed duration is measured in seconds of media. Worker time attributes measured per-step runtime to unused output; it is not a profiler measurement of GPU kernel-seconds, and for multi-GPU video it is not multiplied by the number of devices. The byte metric counts unused media submitted by the application, not link-layer bytes from a packet capture. A claim about savings should say which of these it means. Otherwise a drop in stale submissions might be misread as a measured drop in traffic on every hop, or four seconds of worker time as four aggregate GPU-device seconds.</p>
+</section>
+<section class="band" id="recordings" aria-labelledby="recordings-title">
+<p class="eyebrow">Recordings / Existing runs</p><h2 class="section-title" id="recordings-title">What an interruption looks like</h2>
+<div class="media-grid">
+<figure class="media"><video controls preload="metadata" playsinline poster="assets/video-poster.jpg" aria-label="Video steering comparison of Eager and Generative Transport"><source src="assets/video_steering_eager_vs_gt.mp4" type="video/mp4"></video><h3>Steer a generated video</h3><figcaption>A visualization of recorded Eager and GT counters over representative generated clips. The displayed clips illustrate playback; they are not a capture of the actual delivered JPEG stream. GT here uses <var>H</var> = 7 s, <var>W</var> = 1 s, a different window from the matched table.</figcaption></figure>
+<figure class="media"><video controls preload="metadata" playsinline poster="assets/voice-poster.jpg" aria-label="Recorded MiniCPM-o speech call comparing Eager and Generative Transport"><source src="assets/ai_phone_call_eager_vs_gt.mp4" type="video/mp4"></video><h3>Talk over a voice assistant</h3><figcaption>Turn on sound. This is a separate full-rate, three-turn example using the model’s own speech, presented at 1.5× speed. It is not the paired four-turn LTE comparison.</figcaption></figure>
+</div>
+</section>
+<section class="prose" id="evaluation"><h2>What changed in the runs?</h2><h3>How much does pacing alone buy?</h3><p>I ran <a href="https://arxiv.org/abs/2609.20744">Video DeltaNet</a> H3 on four GB200s with four denoising steps. The model produced 141 frames at 24 frames per second, or 5.875 seconds of video, in about 3.96 seconds. The transport represents each clip as 59 chunks of 100 milliseconds, which is why the frontiers in the plots jump by 5.9 seconds. I used cached prompt embeddings so a change of direction starts a new generation without waiting for a text encoder.</p><p>The server and client ran live QUIC over an emulated cellular link with a nominal baseline capacity of 5.20 Mb/s. In this experiment the link trace is synthetic. The model generated real 512 × 896 frames. For the network workload I took one resized JPEG per chunk and padded the payload toward 2.85 Mb/s. This separates the timing of the generator from the bitrate of the stream. A different codec could produce very different bursts even at the same mean rate.</p><p>I replayed the same six instructions to change direction, each tied to a position in the video. A slow player gets to that position later in wall time. This matters: if I interrupted all three players after the same number of wall-clock seconds, a policy could waste less simply by showing less video, or waste more because it had barely started playing. Matching playback positions makes the amount watched comparable, although the players can encounter different portions of the link trace by the next interruption.</p><p>The first server, <strong>Eager</strong>, runs the model and submits the output to QUIC as fast as it can. <strong>Window only</strong> limits submissions to 1.5 seconds ahead of reported playback and lets the model keep running. <strong>Generative Transport</strong> keeps the same 1.5-second send window and checks a seven-second generation credit before starting each clip. I chose the seven-second setting in a follow-up run after seeing stalls at a shorter credit. Below I show both settings.</p><p>I count a byte when the application hands it to QUIC. This includes the chunk header and payload. Some of those bytes can still be canceled before transmission, while others can cross the link more than once. The metric answers how much obsolete data the application committed to transport, not what a carrier would bill.</p><p>For each completed clip I divide the elapsed time spent denoising and decoding the latents across its chunks. I charge the unplayed fraction of each chunk to waste. A second here is one second with the four GPUs working together, not four device-seconds. A partially denoised clip that gets canceled before producing chunks contributes no time to this metric. I also count denoiser evaluations directly to check whether the worker did less work overall.</p><p>The send window alone took unplayed submissions from 6.71 MB to 0.51 MB per interruption. Adding the generation check brought that number to 0.50 MB. Looking only at this last change, I would be hard pressed to justify adding a second control to the system.</p><p>The model tells a different story. Time attributed to unplayed chunks went from 13.75 seconds with Eager to 9.57 with the send window and 5.41 with both controls. The last change saves 4.16 seconds per interruption, about one clip&#x27;s worth of work. A paired bootstrap over the six positions gives a 95% interval of 2.12 to 6.15 seconds saved. These positions belong to one scripted session per policy. The interval describes variation across those positions, not uncertainty across a population of users or networks.</p><div class="measure-grid" aria-label="Matched video results"><div class="measure"><h3>Unplayed submissions</h3><div class="r"><b><span>Eager</span><span>6.71 MB</span></b><i class="bar" aria-hidden="true" style="--n:100"></i></div><div class="r"><b><span>Window only</span><span>0.51 MB</span></b><i class="bar" aria-hidden="true" style="--n:7.6"></i></div><div class="r"><b><span>Both gates</span><span>0.50 MB</span></b><i class="bar" aria-hidden="true" style="--n:7.5"></i></div></div><div class="measure"><h3>Worker time on unplayed media</h3><div class="r"><b><span>Eager</span><span>13.75 s</span></b><i class="bar" aria-hidden="true" style="--n:100"></i></div><div class="r"><b><span>Window only</span><span>9.57 s</span></b><i class="bar" aria-hidden="true" style="--n:69.6"></i></div><div class="r"><b><span>Both gates</span><span>5.41 s</span></b><i class="bar" aria-hidden="true" style="--n:39.4"></i></div></div><div class="measure"><h3>Stall after startup</h3><div class="r"><b><span>Eager</span><span>12.09%</span></b><i class="bar" aria-hidden="true" style="--n:100"></i></div><div class="r"><b><span>Window only</span><span>4.34%</span></b><i class="bar" aria-hidden="true" style="--n:35.9"></i></div><div class="r"><b><span>Both gates</span><span>4.51%</span></b><i class="bar" aria-hidden="true" style="--n:37.3"></i></div></div></div><p class="note">Six scripted steers per policy, one session each; Window only and Both gates use the same W = 1.5 s. Bars are scaled within each metric. Worker and byte metrics are means per steer.</p><p>The direct count goes the same way. Across the entire session the worker completed 145 denoiser evaluations with Eager, 115 with the window alone and 87 with both controls. The last two runs each recorded two mid-clip aborts and five skipped evaluations. The extra saving came from starting fewer clips in the first place.</p><h3>A stall hidden in the average</h3><p>For each segment I divide time stalled after startup by the sum of time playing and time stalled. I then average the six fractions, giving each segment equal weight. A player can score well here and still take a long time to start. With both controls the mean wait for playback to start was 5.74 seconds. That is a long wait for anyone trying to steer a scene.</p><p>With the seven-second credit and a 1.5-second window, five of the six segments played without a stall. The second spent 27.05% of its playback interval stalled. Divide that one number by six and you get the entire 4.51% mean. Window only stalled on the same segment, at 26.03%. Even Eager stalled there, at 17.77%. Its deeper buffer helped on that particular stretch, though its average over all six was worse at 12.09%.</p><p>I first tried a generation credit of 4.7 seconds. The model usually finishes a clip in about four seconds, so this seemed to leave a little slack. With the send window fixed at 1.5 seconds, that run stalled on every segment. Mean stall was 10.96%. Moving the credit to seven seconds gave the generator more chances to start early, at the cost of increasing the time charged to unwatched output from 4.08 to 5.41 seconds per steer.</p><p>Why stop at seven? I also tried ten. Mean stall was 4.63%, and the cost of unwatched output climbed to 7.59 seconds. In these runs, the extra three seconds of credit mostly bought video the viewer never saw. Seven seconds is a useful operating point for this trace. I would hesitate to hard-code it for a different generator, let alone a different network.</p><h3>What if the link is slower than the video?</h3><p>To vary the network without generating the same clips hundreds of times, I replaced the video model with a source that replays a measured production schedule: 5.88 seconds of media every 3.94 seconds of work. I kept the live QUIC connection. The link emulator now uses downlink traces from <a href="https://www.usenix.org/conference/atc15/technical-session/presentation/netravali">Mahimahi</a>, recorded on T-Mobile, Verizon and AT&amp;T, plus a half-rate version of the AT&amp;T trace. The sweep covers 132 combinations of trace, bitrate and policy, each with six seeds. I divide total stall time by active playback time across the responses in a session, then average sessions.</p><p>Consider the same seven-second generation credit and four-second send window at two points in that sweep. On T-Mobile at 5 Mb/s, the mean stall fraction fell from 3.66% with Eager to 0.97%, while unplayed submissions fell from 6.83 MB to 2.43 MB per steer. A small queue was enough to keep this player fed.</p><p>On the half-rate AT&amp;T trace, the link delivers about 2.3 Mb/s on average. Ask it to carry a 2.85 Mb/s stream and the comparison reverses. The bounded sender still submitted less unwanted data, 1.39 MB instead of 4.24 MB, but the stall fraction rose from 15.77% to 26.79%. During the good parts of a trace, an eager sender can accumulate a larger cushion for the bad parts. A small window deliberately gives up that option. On a path like this I would try lowering the bitrate before tuning the generation credit again.</p><h3>Does the same idea work for a phone call?</h3><p>I ran <a href="https://arxiv.org/abs/2604.27393">MiniCPM-o 4.5</a> on one H100 and streamed its own 24 kHz audio as 384 kb/s PCM. The caller asks four questions. It interrupts the first three answers after roughly seven, six and six and a half seconds of playback, then lets the last answer finish. I synthesized the questions ahead of time and kept them at the server. The client sent placeholder microphone traffic, playback reports and actual cancellation messages. This setup exercises interruption and downlink delivery without measuring how an unreliable microphone uplink would affect recognition.</p><p>For these measurements I scaled the AT&amp;T driving trace to 15% of its recorded capacity, about 0.68 Mb/s on average. I shifted the starting point on the trace and varied the interruption positions across six seeds, matching each seed across policies. Both bounded senders used a one-second window. The generation credit for speech adjusted to measured step time.</p><p>Across all six calls per policy, the player logged 12.36 seconds of stalls per call with Eager, 5.43 with the window alone and 6.10 with both controls. Once again the send window did most of the work on playback. I would not choose the generation gate to reduce stalls relative to an already paced sender.</p><p>There is a measurement problem in the speech runs. Five of the 18 session records show zero total model time and zero submitted bytes despite the client playing audio. When the server summary is missing, the client falls back to the delivered position for generation and sending, and to zero for the cost counters. Those zeros would make missing work look free.</p><p>For the server-side comparison I therefore kept only seeds 0, 3 and 4, where all three policies report positive totals for both counters. This is a small, retrospective check. If summary loss is more likely on a congested connection, dropping those calls could itself bias the result.</p><p>On those three matched calls, Eager and the window alone each generated 9.24 seconds of unheard speech per interruption. The window reduced unplayed submissions from 448 KB to 44 KB but barely changed the generation time charged to that speech, from 4.12 to 4.06 seconds. With both controls, the server generated 2.49 seconds of unheard speech, submitted 45 KB of unplayed audio and spent 1.14 seconds generating the unheard part. The most interesting number here is the one that hardly moved: 44 KB versus 45 KB. A network trace alone would have missed most of the difference between these two servers.</p></section><section id="conclusion" class="prose">
+<p class="eyebrow">05 / Conclusion</p>
+<h2>Put the cushion where it helps</h2>
+<p>When the next output depends on a new instruction, no amount of speculative generation can produce that instruction’s answer in advance. The useful question is how much more of the <em>current</em> answer to prepare. I found it helpful to split the decision into two: when to ask the model for another step, and how far to let the network get ahead of playback. The answer can be different on the same connection at the same moment.</p>
+<p>The cleanest measurement is the matched-window comparison. Both bounded video servers could keep almost exactly the same amount of obsolete data out of QUIC. Adding generation credit changed how much of the unwatched video was ever made. That distinction survived a switch to another model and modality in the small complete-record speech subset, though missing summaries make the six-call server-side estimates unreliable. It is a reason to keep measuring compute and delivery independently.</p>
+<p>There are also limits that a better gate does not remove. The live video experiment still missed the stall target. The media encoding in that test represents a controlled network workload rather than a full display-quality streaming system, and the six video steers are not six deployments. A complete deployment study needs direct accounting for canceled in-progress steps and wire bytes, robust reporting when a connection shuts down, and additional sessions on different links. I would also pair this design with bitrate adaptation for links whose sustained capacity is too low, rather than trying to get the same quality by tuning the two limits alone.</p>
+<p>The practical rule I would keep is simple: start early enough that the player survives a slow step, and send far enough ahead that it survives a short fade. When the user interrupts, they should not have to wait behind work for an answer they no longer want.</p>
+</section>
+</main><footer class="wrap">AI-assisted working draft · Not for submission &nbsp; / &nbsp; <a href="#intro">Back to the article ↑</a></footer></body></html>
