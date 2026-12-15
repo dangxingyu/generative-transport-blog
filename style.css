@@ -39,3 +39,7 @@ footer{font-family:var(--sans)}
 #evaluation table caption { color: var(--muted); text-align:left; font-size: 13px; margin-bottom: 8px; }
 #evaluation table tbody th { background: none; font-weight: 550; }
 #evaluation table td, #evaluation table thead th:not(:first-child) { text-align: right; }
+
+/* Give each recording the full figure width so its embedded labels stay legible. */
+#recordings .media-grid { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+#recordings .media h3, #recordings .media figcaption { max-width: 680px; }
