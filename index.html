@@ -239,7 +239,7 @@
 })();
 </script>
 </figure>
-<p class="note figure-n"><b>Figure 1.</b> Interactive illustration; adjust when the user interrupts and how far the policies look ahead.</p></section><section class="prose" id="intro"><h2>Introduction</h2><p>With interruptible speech and video, generation and delivery can both advance beyond the media the user has played. An interruption invalidates the remaining output from that response.</p><p>At the fifth steer, the player had watched 12.15 seconds. Both bounded servers had submitted 13.6 seconds to QUIC and neither had stalled. But one had generated through 23.6 seconds and the other through 17.7. That is an extra clip that never reached the viewer.</p><p>The model takes about four wall-clock seconds to make six seconds of video. Starting the next clip only when the player runs out would mean waiting for it. Starting too early means making footage that can become obsolete when the prompt changes.</p><p>We built <strong>Generative Transport</strong> to make two decisions separately: when to run the model again, and when to release another chunk to the network. Both use one number from the player: how much of this particular answer has played. The difference between the two decisions is useful. We can keep the next clip ready on the server in case generation slows down, without putting the whole clip in front of the next reply on the network.</p></section><figure class="hero-plate research-figure">
+<p class="note figure-n"><b>Figure 1.</b> Interactive illustration; adjust when the user interrupts and how far the policies look ahead.</p></section><section class="prose" id="intro"><h2>Introduction</h2><p>With interruptible speech and video, generation and delivery can both advance beyond the media the user has played. An interruption invalidates the remaining output from that response.</p><p>At the fifth steer, the player had watched 12.15 seconds. Both bounded policies had submitted 13.6 seconds to QUIC and neither had stalled. But one had generated through 23.6 seconds and the other through 17.7. That is an extra clip that never reached the viewer.</p><p>The model takes about four wall-clock seconds to make six seconds of video. Starting the next clip only when the player runs out would mean waiting for it. Starting too early means making footage that can become obsolete when the prompt changes.</p><p>We built <strong>Generative Transport</strong> to make two decisions separately: when to run the model again, and when to release another chunk to the network. Both use one number from the player: how much of this particular answer has played. The difference between the two decisions is useful. We can keep the next clip ready on the server in case generation slows down, without submitting the entire clip to QUIC before the player needs it.</p></section><figure class="hero-plate research-figure">
 <svg aria-labelledby="hero-svg-title hero-svg-desc" role="img" viewbox="0 0 558 332">
 <title id="hero-svg-title">How far ahead each policy gets before a steer</title>
 <desc id="hero-svg-desc">In one steer from the matched video run, the measured playhead is about 12.15 seconds. Eager produces and submits 29.5 seconds, window only produces 23.6 and submits 13.6, and both gates produce 17.7 and submit 13.6 seconds.</desc>
@@ -259,7 +259,8 @@
 <figcaption><b>Figure 2.</b> One interruption from the matched video run, not an average.</figcaption>
 </figure><section class="prose" id="related"><h2>Related work</h2><h3>Who decides what to make next?</h3><p><a href="https://www.usenix.org/conference/nsdi23/presentation/li-zhuqi">Dashlet</a> adapts what it downloads based on the chance a viewer swipes away. Here, the next prompt may be unknown, so there is no next answer to prefetch. <a href="https://www.usenix.org/conference/atc12/technical-sessions/presentation/ghobadi">Trickle</a> motivates pacing video bursts; we keep send pacing alone as a baseline to separate its benefit from pausing the model.</p><p><a href="https://arxiv.org/abs/2404.16283">Andes</a> schedules model output around the user’s experience of reading it, and <a href="https://arxiv.org/abs/2607.25792">The Model in the Middle</a> argues for coordination across inference, transport and playback. This project tests one signal in that loop: can the playhead tell the server when to run the model again?</p></section><section class="prose" id="design">
 <p class="eyebrow">02 / Design</p>
-<h2>Two gates, one playback clock</h2>
+<h2>Generation and submission gates</h2>
+<figure class="wide architecture"><img alt="Pipeline: player reports played position to the server, which gates generation and chunk submission separately" loading="lazy" src="assets/architecture.svg"/><figcaption>The server uses the same playback report to decide when to run the model and when to submit the next chunk to QUIC.</figcaption></figure>
 <p>A QUIC acknowledgment says a packet arrived, not that the user played its contents. We track four positions in seconds of media:</p>
 <dl class="cursors">
 <div><dt>P</dt><dd><b>Played.</b> The present point in the user’s session. It advances at playback speed when the next piece is ready and stops during a stall.</dd></div>
@@ -270,18 +271,17 @@
 <p>The playable buffer is <var>D−P</var>. The reserve already computed but not submitted is <var>G−S</var>. The player reports its progress every 50 ms; <var>P̂</var> is the latest played position received by the server.</p>
 <div class="rule-grid"><div><small>01 · COMPUTE</small><strong>G − P̂ &lt; H</strong><span>Start another model step</span></div><div><small>02 · DELIVERY</small><strong>chunk end − P̂ ≤ W</strong><span>Submit the next chunk to QUIC</span></div></div>
 <p><var>H</var> controls how far ahead the model can generate. <var>W</var> controls how far beyond reported playback the application can submit media to QUIC. The window-only baseline enforces <var>W</var> and leaves generation unrestricted.</p>
-<h3>A credit grants a step, not a fraction of a step</h3>
+<h3>Whole-step generation</h3>
 <p>The generation credit admits a whole step. It does not cap the final lead exactly: a step can start just below <var>H</var> and then produce almost six seconds of media. The send gate is finer-grained and checks the end of the next chunk.</p>
-<h3>Cancel the epoch, not just the player</h3>
+<h3>Handling interruptions</h3>
 <p>An interruption starts a new epoch. The client stops playing old media immediately, the server requests cancellation at a worker safe point, and pending old media is discarded or reset. The player ignores late chunks tagged with an old epoch. Work already done and bytes already transmitted cannot be recovered.</p>
-<h3>Picking the cushions</h3>
-<p>In speech we size <var>H</var> from measured step time; in video we compare fixed credits around the clip size. No finite cushion can sustain playback indefinitely if the model or the link cannot keep up.</p>
+<h3>Choosing the generation credit</h3>
+<p>In speech we size <var>H</var> from measured step time; in video we compare fixed credits around the clip size. If the model or link is slower than playback on average, more lookahead only delays stalls.</p>
 </section>
 <section class="prose" id="implementation">
 <p class="eyebrow">03 / Implementation</p>
 <h2>Implementation</h2>
 <p>The prototype runs over aioquic with unmodified Reno congestion control. Separate loops admit a generation step and release chunks to QUIC. Withholding a step prevents another model invocation; cached state can stay in memory.</p>
-<figure class="wide architecture"><img alt="Pipeline: player reports played position to the server, which gates generation and chunk submission separately" loading="lazy" src="assets/architecture.svg"/><figcaption>Implementation map from the repository. Playback feedback applies to both gates; media delivery and the control path use the existing QUIC transport.</figcaption></figure>
 <p>In five recorded video hold intervals there were no forward passes. Pausing still holds cached state in memory, and an in-progress step can only stop at a checkpoint supported by its worker.</p>
 <p>Playback reports and cancellation use a control stream. Media uses separate unidirectional streams, so the server can reset obsolete chunks without closing the connection. The player still waits for contiguous media.</p>
 <p>A UDP link emulator controls capacity, delay and queuing between the real QUIC client and server. It gives repeatable traces, not measurements from a mobile deployment.</p>
@@ -289,7 +289,7 @@
 <section aria-labelledby="recordings-title" class="band" id="recordings">
 <p class="eyebrow">Recordings / Existing runs</p><h2 class="section-title" id="recordings-title">What an interruption looks like</h2>
 <div class="media-grid">
-<figure class="media"><video aria-label="Video steering comparison of Eager and Generative Transport" controls="" playsinline="" poster="assets/video-poster.jpg" preload="metadata"><source src="assets/video_steering_eager_vs_gt.mp4" type="video/mp4"/></video><h3>Steer a generated video</h3><figcaption>A visualization of recorded Eager and GT counters over representative generated clips. The displayed clips illustrate playback; they are not a capture of the actual delivered JPEG stream. GT here uses <var>H</var> = 7 s, <var>W</var> = 1 s, a different window from the matched table.</figcaption></figure>
+<figure class="media"><video aria-label="Video steering comparison of Eager and Generative Transport" controls="" playsinline="" poster="assets/video-poster.jpg" preload="metadata"><source src="assets/video_steering_eager_vs_gt.mp4" type="video/mp4"/></video><h3>Steer a generated video</h3><figcaption>A visualization of recorded Eager and GT counters over representative generated clips. The displayed clips illustrate playback; they are not a capture of the actual delivered JPEG stream. GT here uses <var>H</var> = 7 s, <var>W</var> = 1 s, a different window from the matched video evaluation below.</figcaption></figure>
 <figure class="media"><video aria-label="Recorded MiniCPM-o speech call comparing Eager and Generative Transport" controls="" playsinline="" poster="assets/voice-poster.jpg" preload="metadata"><source src="assets/ai_phone_call_eager_vs_gt.mp4" type="video/mp4"/></video><h3>Talk over a voice assistant</h3><figcaption>Turn on sound. This is a separate full-rate, three-turn example using the model’s own speech, presented at 1.5× speed. It is not the paired four-turn LTE comparison.</figcaption></figure>
 </div>
 </section>
@@ -320,7 +320,7 @@
 <p>Relative to ACK-based credit, playback-referenced credit reduces unheard output by 4.34 s per interruption (paired bootstrap interval [−5.50, −3.00] s over the six positions). Both bounded policies record zero post-startup stall in this run. This comparison changes the reference used to admit generation, rather than adding a send window.</p></details></section><section class="prose" id="conclusion">
 <p class="eyebrow">05 / Conclusion</p>
 <h2>Conclusion</h2>
-<p>Use playback progress to decide how much to compute and how much to send. A send gate saves bytes; a generation gate can save worker time even after those byte savings are in place.</p>
-<p>The video run still missed the stall target, and the speech server-side results have incomplete coverage. A deployment study needs independent accounting for canceled work, wire bytes, and more sessions across network conditions.</p>
+<p>At the same send window, the generation gate reduced worker time on unplayed output in the video run and in the three speech seeds with complete server counters. The two bounded policies submitted similar amounts of unplayed data.</p>
+<p>In the matched video run, mean post-startup stall was 4.34% with the send window alone and 4.51% with both gates. More independent sessions and separate measurements of canceled work and wire bytes would help establish how these results transfer to deployment.</p>
 </section>
 </main><footer class="wrap">AI-assisted working draft · Not for submission   /   <a href="#intro">Back to the article ↑</a></footer></body></html>
