@@ -46,3 +46,32 @@ footer{font-family:var(--sans)}
 
 #evaluation .extra-results { border-block: 1px solid var(--line); padding: 12px 0; margin-top: 25px; }
 #evaluation .extra-results summary { cursor: pointer; font-weight: 650; }
+
+/* Evaluation figures, with the exact values available below each chart. */
+#evaluation .data-figure { margin: 22px 0 5px; width: 100%; font-family: var(--sans); }
+.plot-legend { display:flex; flex-wrap:wrap; gap:6px 17px; font:13px/1.4 var(--sans); margin:0 0 12px; }
+.plot-legend span { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.plot-legend i { display:block; width:10px; height:7px; border-radius:1px; background:var(--swatch); }
+.plot-grid { display:grid; gap:14px; }
+.plot-count-3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.plot-count-2 { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.plot-panel { border-top:1px solid #cdd3dc; padding-top:9px; min-width:0; }
+.plot-heading { display:flex; flex-direction:column; gap:2px; min-height:46px; font:13px/1.33 var(--sans); }
+.plot-heading span { color:var(--muted); font-size:11px; }
+.plot-panel svg { display:block; width:100%; height:auto; overflow:visible; }
+.plot-panel svg text { font:11px var(--sans); fill:#545e6c; font-variant-numeric:tabular-nums; }
+.g-grid { stroke:#e4e7ec; stroke-width:1; }
+.g-axis { stroke:#a5aebb; stroke-width:1; }
+.g-ci { stroke:#273645; stroke-width:1.2; }
+#evaluation .data-figure figcaption { color:var(--muted); font:13px/1.45 var(--sans); margin-top:3px; }
+.numerical-results { margin:7px 0 19px; font:13px/1.45 var(--sans); }
+.numerical-results summary { color:var(--blue); cursor:pointer; width:fit-content; max-width:100%; }
+@media(max-width:590px) {
+  .plot-count-3,.plot-count-2 { grid-template-columns:1fr; gap:11px; }
+  .plot-heading { min-height:0; margin-bottom:4px; }
+  .plot-panel svg { max-width:320px; }
+}
+@media(min-width:900px) {
+  #evaluation .data-figure { width:calc(100% + 160px); margin-inline:-80px; }
+  #evaluation .data-figure figcaption { max-width:680px; }
+}
