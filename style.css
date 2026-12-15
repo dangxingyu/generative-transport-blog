@@ -43,3 +43,6 @@ footer{font-family:var(--sans)}
 /* Give each recording the full figure width so its embedded labels stay legible. */
 #recordings .media-grid { grid-template-columns: minmax(0, 1fr); gap: 32px; }
 #recordings .media h3, #recordings .media figcaption { max-width: 680px; }
+
+#evaluation .extra-results { border-block: 1px solid var(--line); padding: 12px 0; margin-top: 25px; }
+#evaluation .extra-results summary { cursor: pointer; font-weight: 650; }
