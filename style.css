@@ -75,3 +75,7 @@ footer{font-family:var(--sans)}
   #evaluation .data-figure { width:calc(100% + 160px); margin-inline:-80px; }
   #evaluation .data-figure figcaption { max-width:680px; }
 }
+.hero .byline a { color:#27456f; text-decoration-color:#b7c3d6; }
+.hero .byline a:hover { color:var(--blue); text-decoration-color:currentColor; }
+.prose .katex { font-size:1.05em; }
+.rule-grid strong .katex { font-size:1.08em; }

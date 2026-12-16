@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 
-<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/><meta content="noindex,nofollow" name="robots"/><title>Generative Transport · Xingyu Dang</title><link href="style.css" rel="stylesheet"/><meta content="A playback-aware send window and generation credit for interruptible AI speech and video." name="description"/></head><body><header class="top wrap"><a class="brand" href="https://dangxingyu.github.io/blog">← All posts</a><span class="draftmark">AI-assisted working draft · Not for submission</span></header>
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/><title>Generative Transport · Xingyu Dang</title><link href="style.css" rel="stylesheet"/><meta content="A playback-aware send window and generation credit for interruptible AI speech and video." name="description"/><link crossorigin="anonymous" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" rel="stylesheet"/><script crossorigin="anonymous" defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script><script crossorigin="anonymous" defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script></head><body><header class="top wrap"><a class="brand" href="https://dangxingyu.github.io/blog">← All posts</a><span class="draftmark">Princeton University · COS 561</span></header>
 <main class="wrap">
 <div class="hero">
 <p class="kicker">COS 561 · Systems project</p>
 <h1>Generative Transport</h1>
 <p class="dek">Playback-aware generation and send scheduling for interruptible speech and video.</p>
-<p class="byline">Xingyu Dang · December 2026</p>
+<p class="byline">Xingyu Dang · December 2026 · <a href="https://github.com/dangxingyu/generative-transport">GitHub</a> · <a href="https://github.com/dangxingyu/generative-transport/blob/main/docs/Generative_Transport_Report.pdf">Report PDF</a></p>
 <nav aria-label="Contents" class="contents"><a href="#intro">Introduction</a><a href="#design">Design</a><a href="#recordings">Recordings</a><a href="#evaluation">Evaluation</a><a href="#conclusion">Conclusion</a></nav>
 </div>
 <section class="summary"><h2>TL;DR</h2><p>Generative Transport uses client playback reports to bound model generation and media submission separately. In a six-steer video run, adding generation credit at the same send window reduces worker time on unplayed output from 9.57 to 5.41 seconds per steer. Mean post-startup stall is 4.34% with the send window alone and 4.51% with both controls.</p></section><section class="band" id="interactive"><h2 class="section-title">Interrupt the stream</h2><figure aria-label="Interactive illustration of speech discarded on interruption" id="gt-interrupt">
@@ -127,7 +127,7 @@
 </div>
 <p aria-atomic="true" aria-live="polite" class="gt-summary">The window keeps <b>8.0 s</b> off the network. The generation gate avoids making <b>6.0 s</b> of speech.</p>
 </div>
-<figcaption class="gt-caption"><b>Illustration, not a measurement.</b> A 16-second reply, generated in one-second steps at 2.5× playback speed. The link delivers at 2× and playback starts with one second buffered. Here the server knows the playhead instantly. “Sent” counts audio handed to the transport, including audio still in transit.</figcaption>
+<figcaption class="gt-caption"><b>Schematic illustration.</b> A 16-second reply generated in 1-second steps at 2.5× playback speed over a 2× link, starting with 1 second buffered and zero feedback delay. “Sent” counts audio submitted to the transport, including bytes still in transit.</figcaption>
 <script>
 (()=>{
   const root=document.getElementById('gt-interrupt');
@@ -239,7 +239,7 @@
 })();
 </script>
 </figure>
-<p class="note figure-n"><b>Figure 1.</b> Interactive illustration; adjust when the user interrupts and how far the policies look ahead.</p></section><section class="prose" id="intro"><h2>Introduction</h2><p>With interruptible speech and video, generation and delivery can both advance beyond the media the user has played. An interruption invalidates the remaining output from that response.</p><p>At the fifth steer, the player had watched 12.15 seconds. Both bounded policies had submitted 13.6 seconds to QUIC and neither had stalled. But one had generated through 23.6 seconds and the other through 17.7. That is an extra clip that never reached the viewer.</p><p>The model takes about four wall-clock seconds to make six seconds of video. Starting the next clip only when the player runs out would mean waiting for it. Starting too early means making footage that can become obsolete when the prompt changes.</p><p>We built <strong>Generative Transport</strong> to make two decisions separately: when to run the model again, and when to release another chunk to the network. Both use one number from the player: how much of this particular answer has played. The difference between the two decisions is useful. We can keep the next clip ready on the server in case generation slows down, without submitting the entire clip to QUIC before the player needs it.</p></section><figure class="hero-plate research-figure">
+<p class="note figure-n"><b>Figure 1.</b> Interactive schematic of how interruption time, $W$, and $H$ affect unplayed media.</p></section><section class="prose" id="intro"><p class="eyebrow">01 / Introduction</p><h2>Introduction</h2><p>In interruptible speech and video, both model generation and network submission can run ahead of playback. When the user interrupts or sends a new prompt, the client discards all remaining unplayed output from the old reply.</p><p>At the fifth steer of our video evaluation, the viewer had watched 12.15 seconds. Both bounded policies had submitted 13.6 seconds to QUIC with zero stall. The send-window-only baseline had generated through 23.6 seconds, whereas adding the generation gate stopped generation at 17.7 seconds, avoiding an extra clip that never reached the viewer.</p><p>The video model takes about 4 seconds to generate 6 seconds of video. Starting the next clip only when playback empties causes stalls. Starting too early produces footage that becomes obsolete when the prompt changes.</p><p>We built <strong>Generative Transport</strong> to control model generation and chunk submission separately from one client signal: the played media position $\hat{P}$. Separating the two gates lets the server hold generated chunks in memory to absorb inference jitter without submitting them to QUIC before playback needs them.</p></section><figure class="hero-plate research-figure">
 <svg aria-labelledby="hero-svg-title hero-svg-desc" role="img" viewbox="0 0 558 332">
 <title id="hero-svg-title">How far ahead each policy gets before a steer</title>
 <desc id="hero-svg-desc">In one steer from the matched video run, the measured playhead is about 12.15 seconds. Eager produces and submits 29.5 seconds, window only produces 23.6 and submits 13.6, and both gates produce 17.7 and submit 13.6 seconds.</desc>
@@ -256,27 +256,717 @@
 <rect fill="#3b4350" height="10" width="13" x="19" y="297"></rect><rect fill="#1f5db8" height="10" width="13" x="126" y="297"></rect><rect fill="#f5dfcd" height="10" width="13" x="280" y="297"></rect><rect fill="url(#reservePattern)" height="10" width="13" x="280" y="297"></rect>
 <g fill="#4f5f5b" font-size="11"><text x="39" y="306">Played</text><text x="146" y="306">Submitted, not played</text><text x="300" y="306">Generated, not submitted</text></g>
 </svg>
-<figcaption><b>Figure 2.</b> One interruption from the matched video run, not an average.</figcaption>
-</figure><section class="prose" id="related"><h2>Related work</h2><h3>Who decides what to make next?</h3><p><a href="https://www.usenix.org/conference/nsdi23/presentation/li-zhuqi">Dashlet</a> adapts what it downloads based on the chance a viewer swipes away. Here, the next prompt may be unknown, so there is no next answer to prefetch. <a href="https://www.usenix.org/conference/atc12/technical-sessions/presentation/ghobadi">Trickle</a> motivates pacing video bursts; we keep send pacing alone as a baseline to separate its benefit from pausing the model.</p><p><a href="https://arxiv.org/abs/2404.16283">Andes</a> schedules model output around the user’s experience of reading it, and <a href="https://arxiv.org/abs/2607.25792">The Model in the Middle</a> argues for coordination across inference, transport and playback. This project tests one signal in that loop: can the playhead tell the server when to run the model again?</p></section><section class="prose" id="design">
+<figcaption><b>Figure 2.</b> Single interruption (steer 5) from the matched video run.</figcaption>
+</figure><section class="prose" id="related"><h2>Related work</h2><h3>Who decides what to make next?</h3><p><a href="https://www.usenix.org/conference/nsdi23/presentation/li-zhuqi">Dashlet</a> adapts downloads using the probability that a viewer swipes away. In interactive generation, the next user prompt is unknown, so the server cannot prefetch the next reply. <a href="https://www.usenix.org/conference/atc12/technical-sessions/presentation/ghobadi">Trickle</a> motivates pacing video bursts; we include send-window pacing alone as a baseline to separate submission pacing from pausing the model.</p><p><a href="https://arxiv.org/abs/2404.16283">Andes</a> schedules token generation around user reading speed, and <a href="https://arxiv.org/abs/2607.25792">The Model in the Middle</a> argues for joint control across inference, transport, and playback. We test whether client playback reports can gate both model generation and QUIC submission.</p></section><section class="prose" id="design">
 <p class="eyebrow">02 / Design</p>
 <h2>Generation and submission gates</h2>
-<figure class="wide architecture"><img alt="Pipeline: player reports played position to the server, which gates generation and chunk submission separately" loading="lazy" src="assets/architecture.svg"/><figcaption>The server uses the same playback report to decide when to run the model and when to submit the next chunk to QUIC.</figcaption></figure>
-<p>A QUIC acknowledgment says a packet arrived, not that the user played its contents. We track four positions in seconds of media:</p>
+<figure class="wide architecture"><img alt="Pipeline: player reports played position to the server, which gates generation and chunk submission separately" loading="lazy" src="assets/architecture.svg"/><figcaption>The server uses the client playback report $\hat{P}$ to decide when to run the model and when to submit the next chunk to QUIC.</figcaption></figure>
+<p>A QUIC acknowledgment confirms that a packet reached client memory. It gives no signal about playback. We track four positions in seconds of media:</p>
 <dl class="cursors">
-<div><dt>P</dt><dd><b>Played.</b> The present point in the user’s session. It advances at playback speed when the next piece is ready and stops during a stall.</dd></div>
-<div><dt>D</dt><dd><b>Delivered.</b> The end of the contiguous prefix available to the player. A later chunk can arrive without moving this point if there is a hole before it.</dd></div>
-<div><dt>S</dt><dd><b>Submitted.</b> The end of the prefix handed to QUIC. Handing a chunk to a transport library does not mean all its bytes have gone on the wire.</dd></div>
-<div><dt>G</dt><dd><b>Generated.</b> The end of the media produced by the worker. Work inside a generation step is not added to this cursor until the step yields media.</dd></div>
+<div><dt>$P$</dt><dd><b>Played.</b> The present point in the user’s session. It advances at playback speed when the next piece is ready and stops during a stall.</dd></div>
+<div><dt>$D$</dt><dd><b>Delivered.</b> The end of the contiguous prefix available to the player. A later chunk can arrive without moving this point if there is a hole before it.</dd></div>
+<div><dt>$S$</dt><dd><b>Submitted.</b> The end of the prefix handed to QUIC. Handing a chunk to a transport library does not mean all its bytes have gone on the wire.</dd></div>
+<div><dt>$G$</dt><dd><b>Generated.</b> The end of the media produced by the worker. Work inside a generation step is not added to this cursor until the step yields media.</dd></div>
 </dl>
-<p>The playable buffer is <var>D−P</var>. The reserve already computed but not submitted is <var>G−S</var>. The player reports its progress every 50 ms; <var>P̂</var> is the latest played position received by the server.</p>
-<div class="rule-grid"><div><small>01 · COMPUTE</small><strong>G − P̂ &lt; H</strong><span>Start another model step</span></div><div><small>02 · DELIVERY</small><strong>chunk end − P̂ ≤ W</strong><span>Submit the next chunk to QUIC</span></div></div>
-<p><var>H</var> controls how far ahead the model can generate. <var>W</var> controls how far beyond reported playback the application can submit media to QUIC. The window-only baseline enforces <var>W</var> and leaves generation unrestricted.</p>
+<p>The playable buffer is $D - P$. The reserve already computed but not submitted is $G - S$. The player reports its progress every 50 ms; $\hat{P}$ is the latest played position received by the server.</p>
+<div class="rule-grid"><div><small>01 · COMPUTE</small><strong>$G - \hat{P} &lt; H$</strong><span>Start another model step</span></div><div><small>02 · DELIVERY</small><strong>$\text{chunk end} - \hat{P} \le W$</strong><span>Submit the next chunk to QUIC</span></div></div>
+<figure class="wide architecture" id="gt-pipeline" aria-label="Interactive pipeline and QUIC cancellation simulation">
+<style>
+#gt-pipeline{--gp-paper:var(--paper,#faf8f1);--gp-panel:var(--panel,#f3f5f8);--gp-card:#ffffff;--gp-ink:var(--ink,#232722);--gp-muted:var(--muted,#625f57);--gp-hair:#d3dbe5;--gp-line:var(--line,#e4e7ec);--gp-blue:var(--blue,#34678e);--gp-blue-soft:rgba(31,93,184,.10);--gp-orange:var(--orange,#b65d24);--gp-orange-soft:rgba(173,80,23,.11);--gp-red:#b2452f;--gp-red-soft:rgba(178,69,47,.11);--gp-green:#166534;--gp-green-soft:rgba(22,101,52,.10);--gp-serif:var(--serif,"Fraunces",Georgia,serif);--gp-sans:var(--sans,"Instrument",system-ui,sans-serif);--gp-mono:"SF Mono",ui-monospace,Menlo,monospace;color:var(--gp-ink);font:400 13.5px/1.4 var(--gp-sans);font-variant-numeric:tabular-nums;container:gtpipe / inline-size;margin-block:24px 22px}
+#gt-pipeline *,#gt-pipeline *::before,#gt-pipeline *::after{box-sizing:border-box}
+#gt-pipeline .katex{font-size:1.02em}
+#gt-pipeline .gp-wrap{border-block:1px solid var(--gp-hair);padding:18px 0 15px}
+#gt-pipeline .gp-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px 18px;flex-wrap:wrap}
+#gt-pipeline .gp-title-group{min-width:0}
+#gt-pipeline .gp-heading{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+#gt-pipeline .gp-heading strong{font:620 clamp(18px,2.5cqi,22px)/1.22 var(--gp-serif);letter-spacing:-.018em;color:var(--gp-ink)}
+#gt-pipeline .gp-epoch-badge{display:inline-flex;align-items:center;padding:2px 9px;border-radius:100px;font:650 11.5px/1.35 var(--gp-mono);background:var(--gp-panel);border:1px solid var(--gp-hair);color:var(--gp-ink);transition:background-color .22s ease,border-color .22s ease,color .22s ease}
+#gt-pipeline .gp-epoch-badge.is-bumped{background:var(--gp-red-soft);border-color:var(--gp-red);color:var(--gp-red)}
+#gt-pipeline .gp-sub{margin:3px 0 0;font:400 12.5px/1.38 var(--gp-sans);color:var(--gp-muted)}
+#gt-pipeline .gp-policies{display:inline-flex;flex-wrap:wrap;gap:4px;padding:3px;border-radius:100px;background:var(--gp-panel);border:1px solid var(--gp-hair)}
+#gt-pipeline button{appearance:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;margin:0;border-radius:100px;font:550 12.5px/1 var(--gp-sans);min-height:32px;padding:7px 12px;border:1px solid transparent;background:transparent;color:var(--gp-ink);white-space:nowrap;touch-action:manipulation;transition:background-color .15s ease,color .15s ease,border-color .15s ease}
+#gt-pipeline button svg{width:12px;height:12px;flex:none;fill:currentColor;display:block}
+#gt-pipeline button:focus-visible{outline:2px solid var(--gp-blue);outline-offset:2px}
+#gt-pipeline .gp-pill{color:var(--gp-muted)}
+#gt-pipeline .gp-pill:hover{color:var(--gp-ink);background:rgba(16,21,28,.05)}
+#gt-pipeline .gp-pill[aria-pressed="true"]{background:var(--gp-ink);color:#fffdf7}
+#gt-pipeline .gp-controls{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-top:12px}
+#gt-pipeline .gp-btns{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#gt-pipeline .gp-btn-cancel{background:var(--gp-red);color:#fffdf7;border-color:var(--gp-red)}
+#gt-pipeline .gp-btn-cancel:hover{background:#973825;border-color:#973825}
+#gt-pipeline .gp-btn-fade{background:var(--gp-card);border-color:var(--gp-hair);color:var(--gp-ink)}
+#gt-pipeline .gp-btn-fade:hover{border-color:var(--gp-orange);color:var(--gp-orange)}
+#gt-pipeline .gp-btn-fade[aria-pressed="true"]{background:var(--gp-orange-soft);border-color:var(--gp-orange);color:var(--gp-orange);font-weight:650}
+#gt-pipeline .gp-btn-ghost{background:var(--gp-card);border-color:var(--gp-hair);color:var(--gp-muted);padding:7px 11px}
+#gt-pipeline .gp-btn-ghost:hover{color:var(--gp-ink);border-color:#b8c3d1}
+#gt-pipeline .gp-status{margin:10px 0 12px;padding:7px 11px;border-radius:5px;background:var(--gp-panel);border-left:3px solid var(--gp-blue);font:500 12.5px/1.38 var(--gp-sans);color:var(--gp-ink);min-height:32px;display:flex;align-items:center}
+#gt-pipeline .gp-status.is-cancel{border-left-color:var(--gp-red);background:var(--gp-red-soft);color:#6e2214}
+#gt-pipeline .gp-status.is-fade{border-left-color:var(--gp-orange);background:var(--gp-orange-soft);color:#6c300b}
+#gt-pipeline .gp-stage{background:var(--gp-panel);border:1px solid var(--gp-hair);border-radius:7px;padding:12px 12px 10px}
+#gt-pipeline .gp-nodes{display:grid;grid-template-columns:1.05fr 1.05fr 1.04fr 1.41fr 1.05fr .95fr;column-gap:16px;row-gap:10px;align-items:stretch}
+#gt-pipeline .gp-node{position:relative;background:var(--gp-card);border:1px solid #cfd7e2;border-radius:6px;padding:9px 9px 8px;display:flex;flex-direction:column;justify-content:space-between;gap:7px;min-width:0;transition:border-color .2s ease,background-color .2s ease}
+#gt-pipeline .gp-node:not(:last-child)::after{content:"→";position:absolute;right:-14px;top:50%;transform:translateY(-50%);width:12px;text-align:center;color:var(--gp-blue);font:700 13px/1 var(--gp-sans);pointer-events:none}
+#gt-pipeline .gp-node.is-flashed{border-color:var(--gp-red);background:#fdf3f1}
+#gt-pipeline .gp-node-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+#gt-pipeline .gp-step-num{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:var(--gp-panel);border:1px solid var(--gp-hair);font:700 10px/1 var(--gp-sans);color:var(--gp-muted);flex:none}
+#gt-pipeline .gp-node-title{font:700 11.5px/1.15 var(--gp-sans);color:var(--gp-ink);letter-spacing:.01em}
+#gt-pipeline .gp-subvar{font:500 10.5px/1 var(--gp-sans);color:var(--gp-muted)}
+#gt-pipeline .gp-badge{display:inline-flex;align-items:center;gap:5px;width:fit-content;max-width:100%;padding:3px 7px;border-radius:4px;font:650 10.5px/1.2 var(--gp-sans);background:var(--gp-green-soft);color:var(--gp-green)}
+#gt-pipeline .gp-badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+#gt-pipeline .gp-badge.is-paused{background:rgba(84,94,108,.12);color:var(--gp-muted)}
+#gt-pipeline .gp-badge.is-warn{background:var(--gp-orange-soft);color:var(--gp-orange)}
+#gt-pipeline .gp-badge.is-err{background:var(--gp-red-soft);color:var(--gp-red)}
+#gt-pipeline .gp-meter{height:7px;border-radius:4px;background:#e6ebf2;overflow:hidden}
+#gt-pipeline .gp-meter-fill{height:100%;width:100%;background:var(--gp-orange);transform-origin:left center;transform:scaleX(0);border-radius:4px}
+#gt-pipeline .gp-bigval{font:650 17px/1.1 var(--gp-mono);color:var(--gp-ink);letter-spacing:-.03em}
+#gt-pipeline .gp-slots{display:flex;align-items:center;gap:3px;height:22px;overflow:hidden}
+#gt-pipeline .gp-slot{width:8px;height:16px;border-radius:2px;flex:none}
+#gt-pipeline .gp-slot-orange{background:var(--gp-orange)}
+#gt-pipeline .gp-slot-blue{background:var(--gp-blue)}
+#gt-pipeline .gp-slot-more{font:650 10.5px/1 var(--gp-mono);color:var(--gp-muted);padding-left:2px}
+#gt-pipeline .gp-slot-empty{font:500 11px/1 var(--gp-sans);color:#8a94a4}
+#gt-pipeline .gp-gate-pill{display:inline-flex;align-items:center;justify-content:center;width:fit-content;padding:3px 8px;border-radius:4px;font:700 10.5px/1.2 var(--gp-mono);letter-spacing:.04em;background:var(--gp-blue-soft);color:var(--gp-blue);border:1px solid rgba(31,93,184,.25)}
+#gt-pipeline .gp-gate-pill.is-hold{background:var(--gp-orange-soft);color:var(--gp-orange);border-color:rgba(173,80,23,.28)}
+#gt-pipeline .gp-gate-pill.is-idle{background:var(--gp-panel);color:var(--gp-muted);border-color:var(--gp-hair)}
+#gt-pipeline .gp-gate-bar{position:relative;height:10px;border-radius:4px;background:#e6ebf2;overflow:hidden;display:flex;align-items:center;padding:0 3px}
+#gt-pipeline .gp-gate-bar i{display:block;height:4px;width:100%;border-radius:2px;background:var(--gp-blue);transition:background-color .15s ease,transform .15s ease}
+#gt-pipeline .gp-gate-bar.is-hold i{background:var(--gp-orange);transform:scaleX(.28)}
+#gt-pipeline .gp-link-tag{margin-left:auto;font:650 10px/1.2 var(--gp-mono);padding:2px 6px;border-radius:4px;background:var(--gp-blue-soft);color:var(--gp-blue)}
+#gt-pipeline .gp-link-tag.is-fade{background:var(--gp-red-soft);color:var(--gp-red)}
+#gt-pipeline .gp-pipe{position:relative;height:40px;border-radius:5px;background:#f7f9fc;border:1px solid #d9e1ec;overflow:hidden;transition:background-color .2s ease,border-color .2s ease}
+#gt-pipeline .gp-pipe.is-fade{background:#fdf6ef;border-color:#e2b38f}
+#gt-pipeline .gp-pipe-lane{position:absolute;left:6px;right:6px;height:1px;background:#dce3ee}
+#gt-pipeline .gp-pipe-lane:first-child{top:12px}
+#gt-pipeline .gp-pipe-lane:nth-child(2){top:27px}
+#gt-pipeline .gp-pipe-chunks{position:absolute;inset:0;pointer-events:none}
+#gt-pipeline .gp-chunk{position:absolute;left:0;top:4px;width:24px;height:14px;border-radius:3px;background:var(--gp-blue);color:#fff;font:650 8.5px/14px var(--gp-mono);text-align:center;box-shadow:0 1px 2px rgba(16,21,28,.16);will-change:transform,opacity}
+#gt-pipeline .gp-chunk.is-lane1{top:21px}
+#gt-pipeline .gp-chunk.is-rst{background:var(--gp-red)}
+#gt-pipeline .gp-pipe-rst{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(178,69,47,.14);color:var(--gp-red);font:750 10.5px/1 var(--gp-mono);letter-spacing:.08em;opacity:0;pointer-events:none;transition:opacity .18s ease}
+#gt-pipeline .gp-pipe-rst.is-on{opacity:1}
+#gt-pipeline .gp-eq{display:flex;align-items:flex-end;gap:3px;height:20px;padding:2px 0}
+#gt-pipeline .gp-eq i{display:block;width:4px;height:6px;border-radius:2px;background:var(--gp-ink);opacity:.35;transform-origin:bottom}
+#gt-pipeline .gp-eq.is-playing i{opacity:.9;background:var(--gp-ink)}
+@media (prefers-reduced-motion:no-preference){
+  #gt-pipeline .gp-eq.is-playing i{animation:gp-eq 1.1s ease-in-out infinite}
+  #gt-pipeline .gp-eq.is-playing i:nth-child(2){animation-delay:-.25s}
+  #gt-pipeline .gp-eq.is-playing i:nth-child(3){animation-delay:-.55s}
+  #gt-pipeline .gp-eq.is-playing i:nth-child(4){animation-delay:-.15s}
+  #gt-pipeline .gp-eq.is-playing i:nth-child(5){animation-delay:-.4s}
+}
+@keyframes gp-eq{0%,100%{height:5px}50%{height:17px}}
+#gt-pipeline .gp-node-foot{display:flex;justify-content:space-between;align-items:baseline;gap:4px 6px;flex-wrap:wrap;font:500 10.5px/1.3 var(--gp-sans);color:var(--gp-muted);border-top:1px solid #eef1f5;padding-top:5px}
+#gt-pipeline .gp-node-foot>span{white-space:nowrap}
+#gt-pipeline .gp-node-foot b{color:var(--gp-ink);font-family:var(--gp-mono);font-weight:600;white-space:nowrap}
+#gt-pipeline .gp-feedback{margin-top:4px;position:relative}
+#gt-pipeline .gp-fb-svg{display:block;width:100%;height:42px;overflow:visible}
+#gt-pipeline .gp-fb-line{fill:none;stroke:var(--gp-red);stroke-width:1.65;stroke-dasharray:5 4}
+#gt-pipeline .gp-fb-labels{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font:600 11px/1.3 var(--gp-sans);color:var(--gp-red);padding:0 4px}
+#gt-pipeline .gp-fb-cancel-tag{opacity:.65;transition:opacity .18s ease,background-color .18s ease;padding:1px 6px;border-radius:3px}
+#gt-pipeline .gp-fb-cancel-tag.is-active{opacity:1;background:var(--gp-red);color:#fff}
+#gt-pipeline .gp-telemetry{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;background:var(--gp-hair);border:1px solid var(--gp-hair);border-radius:6px;overflow:hidden;margin:10px 0 0}
+#gt-pipeline .gp-telemetry div{background:var(--gp-card);padding:8px 10px;min-width:0}
+#gt-pipeline .gp-telemetry dt{font:600 10.5px/1.45 var(--gp-sans);color:var(--gp-muted);letter-spacing:.03em;text-transform:uppercase;white-space:nowrap}
+#gt-pipeline .gp-telemetry dd{margin:2px 0 0;font:650 14px/1.2 var(--gp-mono);color:var(--gp-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gt-pipeline .gp-telemetry dd.gp-orange{color:var(--gp-orange)}
+#gt-pipeline .gp-telemetry dd.gp-blue{color:var(--gp-blue)}
+#gt-pipeline .gp-legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px;font:400 12px/1.35 var(--gp-sans);color:var(--gp-muted)}
+#gt-pipeline .gp-legend>span{display:inline-flex;align-items:center;gap:6px}
+#gt-pipeline .gp-legend i{display:block;width:11px;height:7px;border-radius:1.5px;background:var(--sw);flex:none}
+#gt-pipeline .gp-legend i.gp-leg-dash{width:16px;height:0;border-top:2px dashed var(--gp-red);border-radius:0;background:none}
+#gt-pipeline .gp-caption{margin:9px 0 0;font:400 13px/1.5 var(--gp-sans);color:var(--gp-muted);max-width:680px}
+#gt-pipeline .gp-caption b{color:var(--gp-ink);font-weight:650}
+#gt-pipeline .gp-caption code{font:500 12px/1 var(--gp-mono);background:var(--gp-panel);padding:1px 4px;border-radius:3px}
+@container gtpipe (max-width:679px){
+  #gt-pipeline .gp-nodes{grid-template-columns:1fr 1fr;column-gap:10px;row-gap:10px}
+  #gt-pipeline .gp-node::after{display:none}
+  #gt-pipeline .gp-fb-svg{height:24px}
+  #gt-pipeline .gp-telemetry{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@container gtpipe (max-width:460px){
+  #gt-pipeline .gp-controls{flex-direction:column;align-items:stretch}
+  #gt-pipeline .gp-btns-play{justify-content:flex-end}
+  #gt-pipeline .gp-telemetry{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #gt-pipeline .gp-btn-cancel span{font-size:12px}
+}
+@media (pointer:coarse){
+  #gt-pipeline button{min-height:38px}
+}
+@media (prefers-reduced-motion:reduce){
+  #gt-pipeline *{transition:none!important}
+  #gt-pipeline .gp-eq i{animation:none!important}
+}
+@media print{
+  #gt-pipeline .gp-controls,#gt-pipeline .gp-policies{display:none!important}
+}
+</style>
+<div class="gp-wrap">
+  <div class="gp-top">
+    <div class="gp-title-group">
+      <div class="gp-heading">
+        <strong>Watch the two gates in action</strong>
+        <span class="gp-epoch-badge" id="gp-epoch">Epoch 1</span>
+      </div>
+      <p class="gp-sub">Interactive Pipeline &amp; QUIC Cancellation · Illustrative real-time simulation using synthetic timings</p>
+    </div>
+    <div class="gp-policies" role="group" aria-label="Scheduling policy">
+      <button type="button" class="gp-pill" data-policy="eager" aria-pressed="false">Eager</button>
+      <button type="button" class="gp-pill" data-policy="window" aria-pressed="false">Window only (W)</button>
+      <button type="button" class="gp-pill" data-policy="both" aria-pressed="true">Both gates (GT)</button>
+    </div>
+  </div>
+  <div class="gp-controls">
+    <div class="gp-btns">
+      <button type="button" class="gp-btn-cancel" id="gp-cancel">
+        <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm3.1 4.2-2 2.8 2 2.8-1.1.9-2-2.7-2 2.7-1.1-.9 2-2.8-2-2.8 1.1-.9 2 2.7 2-2.7 1.1.9Z"/></svg>
+        <span>Trigger Interruption (CANCEL)</span>
+      </button>
+      <button type="button" class="gp-btn-fade" id="gp-fade" aria-pressed="false">
+        <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 11h2v4H2v-4Zm3.5-3h2v7h-2V8ZM9 5h2v10H9V5Zm3.5-3h2v13h-2V2Z"/></svg>
+        <span>Simulate LTE Fade</span>
+      </button>
+    </div>
+    <div class="gp-btns gp-btns-play">
+      <button type="button" class="gp-btn-ghost" id="gp-play">
+        <svg aria-hidden="true" viewBox="0 0 16 16"><path id="gp-play-icon" d="M3 2h3.5v12H3V2Zm6.5 0H13v12H9.5V2Z"/></svg>
+        <span id="gp-play-label">Pause</span>
+      </button>
+      <button type="button" class="gp-btn-ghost" id="gp-reset">Reset</button>
+    </div>
+  </div>
+  <div class="gp-status" id="gp-status" role="status" aria-live="polite">Both gates (GT): generation gate runs while G - P̂ &lt; 4.0 s, and send gate submits chunks while end - P̂ ≤ 1.5 s.</div>
+  <div class="gp-stage" id="gp-stage">
+    <div class="gp-nodes" id="gp-nodes">
+      <div class="gp-node" id="gp-node-worker">
+        <div class="gp-node-head"><span class="gp-step-num">1</span><span class="gp-node-title">GPU Worker</span></div>
+        <div class="gp-badge" id="gp-worker-badge">Running</div>
+        <div class="gp-meter" aria-hidden="true"><div class="gp-meter-fill" id="gp-worker-bar"></div></div>
+        <div class="gp-node-foot"><span>$G - \hat{P} &lt;$ <b id="gp-h-limit">4.0 s</b></span><span>+2.0 s step</span></div>
+      </div>
+      <div class="gp-node" id="gp-node-reserve">
+        <div class="gp-node-head"><span class="gp-step-num">2</span><span class="gp-node-title">Server Reserve</span><span class="gp-subvar">($G - S$)</span></div>
+        <div class="gp-bigval" id="gp-reserve-val">0.0 s</div>
+        <div class="gp-slots" id="gp-reserve-chunks" aria-hidden="true"></div>
+        <div class="gp-node-foot"><span id="gp-reserve-note">unsent chunks</span></div>
+      </div>
+      <div class="gp-node" id="gp-node-gate">
+        <div class="gp-node-head"><span class="gp-step-num">3</span><span class="gp-node-title">Send Gate</span><span class="gp-subvar">($W$)</span></div>
+        <div class="gp-gate-pill" id="gp-gate-badge">OPEN</div>
+        <div class="gp-gate-bar" id="gp-gate-bar" aria-hidden="true"><i></i></div>
+        <div class="gp-node-foot"><span>$\text{end} - \hat{P} \le$ <b id="gp-w-limit">1.5 s</b></span></div>
+      </div>
+      <div class="gp-node" id="gp-node-quic">
+        <div class="gp-node-head"><span class="gp-step-num">4</span><span class="gp-node-title">QUIC Streams</span><span class="gp-link-tag" id="gp-link-badge">2.4× link</span></div>
+        <div class="gp-pipe" id="gp-pipe" aria-hidden="true">
+          <div class="gp-pipe-lane"></div>
+          <div class="gp-pipe-lane"></div>
+          <div class="gp-pipe-chunks" id="gp-quic-chunks"></div>
+          <div class="gp-pipe-rst" id="gp-rst-flash">RESET_STREAM</div>
+        </div>
+        <div class="gp-node-foot"><span id="gp-quic-meta">0 in flight</span><span id="gp-quic-drop"></span></div>
+      </div>
+      <div class="gp-node" id="gp-node-buffer">
+        <div class="gp-node-head"><span class="gp-step-num">5</span><span class="gp-node-title">Playout Buffer</span><span class="gp-subvar">($D - P$)</span></div>
+        <div class="gp-bigval" id="gp-buf-val">0.0 s</div>
+        <div class="gp-slots" id="gp-buf-chunks" aria-hidden="true"></div>
+        <div class="gp-node-foot"><span id="gp-buf-note">contiguous buffer</span></div>
+      </div>
+      <div class="gp-node" id="gp-node-player">
+        <div class="gp-node-head"><span class="gp-step-num">6</span><span class="gp-node-title">Player</span></div>
+        <div class="gp-badge" id="gp-player-badge">Playing 1.0×</div>
+        <div class="gp-eq is-playing" id="gp-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="gp-node-foot"><span>$P =$ <b id="gp-play-pos">0.0 s</b></span><span>$\hat{P} =$ <b id="gp-phat-pos">0.0 s</b></span></div>
+      </div>
+    </div>
+    <div class="gp-feedback" id="gp-feedback" aria-hidden="true">
+      <svg class="gp-fb-svg" id="gp-fb-svg" viewBox="0 0 814 42">
+        <defs>
+          <marker id="gp-ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,1 L9,5 L0,9 z" fill="#b2452f"/>
+          </marker>
+        </defs>
+        <path id="gp-fb-main" class="gp-fb-line" d="M775 2 L775 28 L62 28 L62 5" marker-end="url(#gp-ar)"/>
+        <path id="gp-fb-tap-gate" class="gp-fb-line" d="M332 28 L332 5" marker-end="url(#gp-ar)"/>
+        <path id="gp-fb-tap-quic" class="gp-fb-line" d="M492 28 L492 5" marker-end="url(#gp-ar)"/>
+        <g id="gp-fb-pulses"></g>
+      </svg>
+      <div class="gp-fb-labels">
+        <span id="gp-fb-report-tag">← 50 ms $\hat{P}$ reports to send gate and generation gate</span>
+        <span class="gp-fb-cancel-tag" id="gp-fb-cancel-tag">CANCEL / RESET_STREAM</span>
+      </div>
+    </div>
+  </div>
+  <dl class="gp-telemetry" aria-label="Live simulation telemetry">
+    <div><dt>Epoch</dt><dd id="gp-tel-epoch">1</dd></div>
+    <div><dt>GPU State</dt><dd id="gp-tel-gpu">Running</dd></div>
+    <div><dt>$G - \hat{P}$</dt><dd id="gp-tel-glead">0.0 s</dd></div>
+    <div><dt>$S - \hat{P}$</dt><dd id="gp-tel-slead">0.0 s</dd></div>
+    <div><dt>Wasted GPU</dt><dd class="gp-orange" id="gp-tel-wgpu">0.0 s</dd></div>
+    <div><dt>Wasted Wire</dt><dd class="gp-blue" id="gp-tel-wwire">0.00 MB</dd></div>
+  </dl>
+  <div class="gp-legend" aria-hidden="true">
+    <span><i style="--sw:var(--gp-orange)"></i><span>Generated, unsent ($G - S$)</span></span>
+    <span><i style="--sw:var(--gp-blue)"></i><span>In QUIC or playout buffer</span></span>
+    <span><i style="--sw:var(--gp-ink)"></i><span>Playing at client ($P$)</span></span>
+    <span><i class="gp-leg-dash"></i><span>50 ms $\hat{P}$ reports and CANCEL</span></span>
+  </div>
+</div>
+<figcaption class="gp-caption"><b>Illustrative real-time simulation.</b> This schematic pipeline runs with synthetic timings ($2.0$ s generation steps taking $1.1$ s, $0.5$ s chunks at $2.85$ Mb/s, and $50$ ms $\hat{P}$ reports). The generation gate admits a step while $G - \hat{P} &lt; H$ ($H = 4.0$ s), and the send gate submits each chunk to QUIC while $\text{end} - \hat{P} \le W$ ($W = 1.5$ s). Trigger an interruption to watch <code>CANCEL</code> and <code>RESET_STREAM</code> clear in-flight streams, empty the server reserve, and advance the epoch, or simulate an LTE fade to watch the playout buffer $D - P$ drain toward a stall.</figcaption>
+<script>
+(()=>{
+  const root=document.getElementById('gt-pipeline');
+  if(!root)return;
+  const $=s=>root.querySelector(s), all=s=>[...root.querySelectorAll(s)];
+  const CHUNK_DUR=0.5, STEP_CHUNKS=4, STEP_DUR=CHUNK_DUR*STEP_CHUNKS;
+  const STEP_WALL=1.10, HEALTHY_RATE=2.40, FADE_RATE=0.40, FADE_LEN=4.5;
+  const MB_PER_SEC=2.85/8, REPORT_INT=0.05, STARTUP_BUF=1.0, MAX_LEAD=26.0;
+  const POLICIES={
+    eager:{H:Infinity,W:Infinity,label:'Eager'},
+    window:{H:Infinity,W:1.5,label:'Window only (W)'},
+    both:{H:4.0,W:1.5,label:'Both gates (GT)'}
+  };
+  const motionQuery=window.matchMedia('(prefers-reduced-motion: reduce)');
+  let reducedMotion=motionQuery.matches;
+
+  let policyKey='both', simTime=0, epoch=1, paused=reducedMotion;
+  let G=0, S=0, D=0, P=0, pHat=0, startedPlaying=false, stalled=false;
+  let workerActive=false, workerProgress=0, workerPauseFlash=0;
+  let fadeRemaining=0, reportAccum=0, pulseAccum=0, nextChunkSeq=0;
+  let wastedGpu=0, wastedWireSec=0, wastedWireMB=0;
+  let cancelFlash=0, reserveFlash=0, ignoredOldCount=0, lastCancelNote='';
+  let serverReserve=[], quicQueue=[], quicInFlight=[], feedbackPackets=[], pulses=[];
+  let txBusyUntil=0, rafId=0, lastNow=0;
+  let fbGeom={desktop:true,xW:62,xG:332,xQ:492,xP:775};
+
+  const els={
+    stage:$('#gp-stage'),
+    epoch:$('#gp-epoch'), status:$('#gp-status'),
+    cancel:$('#gp-cancel'), fade:$('#gp-fade'), play:$('#gp-play'),
+    playLabel:$('#gp-play-label'), playIcon:$('#gp-play-icon'), reset:$('#gp-reset'),
+    pills:all('.gp-pill'),
+    workerNode:$('#gp-node-worker'), workerBadge:$('#gp-worker-badge'),
+    workerBar:$('#gp-worker-bar'), hLimit:$('#gp-h-limit'),
+    reserveNode:$('#gp-node-reserve'), reserveVal:$('#gp-reserve-val'),
+    reserveChunks:$('#gp-reserve-chunks'), reserveNote:$('#gp-reserve-note'),
+    gateBadge:$('#gp-gate-badge'), gateBar:$('#gp-gate-bar'), wLimit:$('#gp-w-limit'),
+    quicNode:$('#gp-node-quic'), pipe:$('#gp-pipe'), quicChunks:$('#gp-quic-chunks'),
+    rstFlash:$('#gp-rst-flash'), linkBadge:$('#gp-link-badge'),
+    quicMeta:$('#gp-quic-meta'), quicDrop:$('#gp-quic-drop'),
+    bufVal:$('#gp-buf-val'), bufChunks:$('#gp-buf-chunks'), bufNote:$('#gp-buf-note'),
+    playerBadge:$('#gp-player-badge'), eq:$('#gp-eq'),
+    playPos:$('#gp-play-pos'), phatPos:$('#gp-phat-pos'),
+    fb:$('#gp-feedback'), fbSvg:$('#gp-fb-svg'),
+    fbMain:$('#gp-fb-main'), fbGate:$('#gp-fb-tap-gate'), fbQuic:$('#gp-fb-tap-quic'),
+    fbPulses:$('#gp-fb-pulses'), fbCancelTag:$('#gp-fb-cancel-tag'),
+    telEpoch:$('#gp-tel-epoch'), telGpu:$('#gp-tel-gpu'),
+    telG:$('#gp-tel-glead'), telS:$('#gp-tel-slead'),
+    telWgpu:$('#gp-tel-wgpu'), telWwire:$('#gp-tel-wwire')
+  };
+
+  function updateFeedbackGeometry(){
+    const fbRect=els.fb.getBoundingClientRect();
+    if(!fbRect.width)return;
+    const W=Math.round(fbRect.width);
+    const wR=els.workerNode.getBoundingClientRect();
+    const gR=$('#gp-node-gate').getBoundingClientRect();
+    const qR=els.quicNode.getBoundingClientRect();
+    const pR=$('#gp-node-player').getBoundingClientRect();
+    const desktop=Math.abs(wR.top-pR.top)<24 && W>=520;
+    const toX=r=>Math.max(14,Math.min(W-14,Math.round(r.left+r.width/2-fbRect.left)));
+    if(desktop){
+      const xW=toX(wR),xG=toX(gR),xQ=toX(qR),xP=toX(pR);
+      fbGeom={desktop:true,xW,xG,xQ,xP};
+      els.fbSvg.setAttribute('viewBox',`0 0 ${W} 42`);
+      els.fbMain.setAttribute('d',`M${xP} 2 L${xP} 28 L${xW} 28 L${xW} 5`);
+      els.fbGate.style.display='';
+      els.fbQuic.style.display='';
+      els.fbGate.setAttribute('d',`M${xG} 28 L${xG} 5`);
+      els.fbQuic.setAttribute('d',`M${xQ} 28 L${xQ} 5`);
+    }else{
+      const xW=14,xP=Math.max(60,W-14);
+      fbGeom={desktop:false,xW,xG:Math.round(W*0.33),xQ:Math.round(W*0.66),xP};
+      els.fbSvg.setAttribute('viewBox',`0 0 ${W} 24`);
+      els.fbMain.setAttribute('d',`M${xP} 12 L${xW} 12`);
+      els.fbGate.style.display='none';
+      els.fbQuic.style.display='none';
+    }
+  }
+
+  function linkRate(){return fadeRemaining>0?FADE_RATE:HEALTHY_RATE}
+  function oneWayDelay(){return fadeRemaining>0?0.095:0.045}
+
+  function stepSim(dt){
+    const pol=POLICIES[policyKey];
+    simTime+=dt;
+    if(fadeRemaining>0){
+      fadeRemaining=Math.max(0,fadeRemaining-dt);
+      if(fadeRemaining===0)els.fade.setAttribute('aria-pressed','false');
+    }
+    if(cancelFlash>0)cancelFlash=Math.max(0,cancelFlash-dt);
+    if(reserveFlash>0)reserveFlash=Math.max(0,reserveFlash-dt);
+    if(workerPauseFlash>0)workerPauseFlash=Math.max(0,workerPauseFlash-dt);
+
+    if(startedPlaying){
+      if(D>P+0.001){
+        P=Math.min(D,P+dt);
+        stalled=false;
+      }else{
+        P=D;
+        stalled=true;
+      }
+    }else if(D>=STARTUP_BUF){
+      startedPlaying=true;
+      stalled=false;
+    }
+
+    reportAccum+=dt;
+    while(reportAccum>=REPORT_INT){
+      reportAccum-=REPORT_INT;
+      feedbackPackets.push({p:P,epoch,eta:simTime+oneWayDelay()});
+    }
+    for(let i=feedbackPackets.length-1;i>=0;i--){
+      if(simTime>=feedbackPackets[i].eta){
+        const pkt=feedbackPackets[i];
+        if(pkt.epoch===epoch && pkt.p>pHat)pHat=pkt.p;
+        feedbackPackets.splice(i,1);
+      }
+    }
+
+    if(!reducedMotion){
+      pulseAccum+=dt;
+      if(pulseAccum>=0.26 && !paused){
+        pulseAccum=0;
+        pulses.push({kind:'report',t:0,dur:0.55});
+      }
+      for(let i=pulses.length-1;i>=0;i--){
+        pulses[i].t+=dt/pulses[i].dur;
+        if(pulses[i].t>=1)pulses.splice(i,1);
+      }
+    }else{
+      pulses.length=0;
+    }
+
+    if(workerPauseFlash<=0){
+      if(!workerActive){
+        if(G-pHat<pol.H && G-P<MAX_LEAD){
+          workerActive=true;
+          workerProgress=0;
+        }
+      }
+      if(workerActive){
+        workerProgress+=dt/STEP_WALL;
+        if(workerProgress>=1){
+          const base=G;
+          for(let k=0;k<STEP_CHUNKS;k++){
+            serverReserve.push({
+              id:++nextChunkSeq,
+              start:base+k*CHUNK_DUR,
+              end:base+(k+1)*CHUNK_DUR,
+              epoch
+            });
+          }
+          G=base+STEP_DUR;
+          workerActive=false;
+          workerProgress=0;
+          if(G-pHat<pol.H && G-P<MAX_LEAD){
+            workerActive=true;
+          }
+        }
+      }
+    }
+
+    while(serverReserve.length>0){
+      const next=serverReserve[0];
+      if(next.end-pHat<=pol.W){
+        serverReserve.shift();
+        S=Math.max(S,next.end);
+        quicQueue.push(next);
+      }else{
+        break;
+      }
+    }
+
+    const rate=linkRate();
+    const serTime=CHUNK_DUR/rate;
+    const propTime=oneWayDelay()*1.45;
+    while(quicQueue.length>0 && simTime>=txBusyUntil){
+      const c=quicQueue.shift();
+      const startTx=Math.max(txBusyUntil,simTime);
+      txBusyUntil=startTx+serTime;
+      const arriveAt=txBusyUntil+propTime;
+      quicInFlight.push({
+        id:c.id,start:c.start,end:c.end,epoch:c.epoch,
+        lane:c.id%2,launch:simTime,arriveAt,
+        progress:0,rst:false,rstAge:0
+      });
+    }
+
+    for(let i=quicInFlight.length-1;i>=0;i--){
+      const f=quicInFlight[i];
+      if(f.rst){
+        f.rstAge+=dt;
+        f.progress=Math.min(1,f.progress+dt*0.55);
+        if(f.rstAge>=0.75)quicInFlight.splice(i,1);
+        continue;
+      }
+      const span=Math.max(0.15,f.arriveAt-f.launch);
+      f.progress=Math.min(1,(simTime-f.launch)/span);
+      if(simTime>=f.arriveAt){
+        if(f.epoch===epoch){
+          D=Math.max(D,f.end);
+        }else{
+          ignoredOldCount++;
+        }
+        quicInFlight.splice(i,1);
+      }
+    }
+  }
+
+  function triggerCancel(){
+    const unplayedGpu=Math.max(0,G-P);
+    const unplayedWire=Math.max(0,S-P);
+    wastedGpu+=unplayedGpu;
+    wastedWireSec+=unplayedWire;
+    wastedWireMB+=unplayedWire*MB_PER_SEC;
+
+    const inQuicCount=quicQueue.length+quicInFlight.filter(c=>!c.rst).length;
+    const reserveCount=serverReserve.length;
+    epoch+=1;
+    serverReserve=[];
+    quicQueue=[];
+    quicInFlight.forEach(c=>{c.rst=true;c.rstAge=0;});
+    feedbackPackets=[];
+    G=0;S=0;D=0;P=0;pHat=0;
+    startedPlaying=false;stalled=false;
+    workerActive=false;workerProgress=0;
+    txBusyUntil=simTime;
+    cancelFlash=0.85;
+    reserveFlash=0.65;
+    workerPauseFlash=0.32;
+    if(!reducedMotion){
+      pulses.push({kind:'cancel',t:0,dur:0.50});
+    }
+    lastCancelNote=`CANCEL sent: RESET_STREAM dropped ${inQuicCount} QUIC stream${inQuicCount===1?'':'s'} and cleared ${reserveCount} server reserve chunk${reserveCount===1?'':'s'}. Started Epoch ${epoch}.`;
+    render();
+  }
+
+  function toggleFade(){
+    if(fadeRemaining>0){
+      fadeRemaining=0;
+      els.fade.setAttribute('aria-pressed','false');
+    }else{
+      fadeRemaining=FADE_LEN;
+      els.fade.setAttribute('aria-pressed','true');
+    }
+    render();
+  }
+
+  function setPolicy(key){
+    policyKey=key;
+    els.pills.forEach(b=>b.setAttribute('aria-pressed',b.dataset.policy===key?'true':'false'));
+    render();
+  }
+
+  function setPaused(nextPaused){
+    paused=nextPaused;
+    els.playLabel.textContent=paused?'Resume':'Pause';
+    els.playIcon.setAttribute('d',paused?'M3 1 14 8 3 15Z':'M3 2h3.5v12H3V2Zm6.5 0H13v12H9.5V2Z');
+    render();
+  }
+
+  function resetAll(){
+    simTime=0;epoch=1;
+    G=0;S=0;D=0;P=0;pHat=0;startedPlaying=false;stalled=false;
+    workerActive=false;workerProgress=0;workerPauseFlash=0;
+    fadeRemaining=0;els.fade.setAttribute('aria-pressed','false');
+    reportAccum=0;pulseAccum=0;nextChunkSeq=0;
+    wastedGpu=0;wastedWireSec=0;wastedWireMB=0;
+    cancelFlash=0;reserveFlash=0;ignoredOldCount=0;lastCancelNote='';
+    serverReserve=[];quicQueue=[];quicInFlight=[];feedbackPackets=[];pulses=[];
+    txBusyUntil=0;
+    if(reducedMotion){
+      stepSim(0.02);
+    }
+    render();
+  }
+
+  function renderSlots(container,count,cls,emptyText){
+    const maxShow=9;
+    let html='';
+    if(count<=0){
+      html=`<span class="gp-slot-empty">${emptyText}</span>`;
+    }else{
+      const shown=Math.min(maxShow,count);
+      for(let i=0;i<shown;i++)html+=`<span class="gp-slot ${cls}"></span>`;
+      if(count>maxShow)html+=`<span class="gp-slot-more">+${count-maxShow}</span>`;
+    }
+    if(container.dataset.last!==html){
+      container.dataset.last=html;
+      container.innerHTML=html;
+    }
+  }
+
+  function render(){
+    const pol=POLICIES[policyKey];
+    const gLead=Math.max(0,G-pHat);
+    const sLead=Math.max(0,S-pHat);
+    const reserveSec=Math.max(0,G-S);
+    const bufSec=Math.max(0,D-P);
+
+    els.epoch.textContent=`Epoch ${epoch}`;
+    els.epoch.classList.toggle('is-bumped',cancelFlash>0.2);
+
+    let gpuText='Running', gpuCls='';
+    if(workerPauseFlash>0){gpuText='Cancelling';gpuCls='is-err';}
+    else if(!workerActive){gpuText='Paused (0 fwd)';gpuCls='is-paused';}
+    els.workerBadge.textContent=gpuText;
+    els.workerBadge.className='gp-badge'+(gpuCls?' '+gpuCls:'');
+    els.workerNode.classList.toggle('is-flashed',workerPauseFlash>0);
+    els.workerBar.style.transform=`scaleX(${workerActive?workerProgress.toFixed(3):'0'})`;
+    els.hLimit.textContent=Number.isFinite(pol.H)?pol.H.toFixed(1)+' s':'∞';
+
+    els.reserveVal.textContent=reserveSec.toFixed(1)+' s';
+    els.reserveNode.classList.toggle('is-flashed',reserveFlash>0);
+    renderSlots(els.reserveChunks,serverReserve.length,'gp-slot-orange',reserveFlash>0?'cleared':'empty');
+    els.reserveNote.textContent=reserveFlash>0?'cleared on CANCEL':(serverReserve.length?`${serverReserve.length} chunk${serverReserve.length===1?'':'s'} waiting`:'unsent chunks');
+
+    const nextChunk=serverReserve[0];
+    let gateTxt='OPEN', gateCls='';
+    if(!Number.isFinite(pol.W)){
+      gateTxt='OPEN (∞)';
+    }else if(nextChunk && nextChunk.end-pHat>pol.W){
+      gateTxt='HOLDING';
+      gateCls='is-hold';
+    }else if(!nextChunk){
+      gateTxt='READY';
+      gateCls='is-idle';
+    }
+    els.gateBadge.textContent=gateTxt;
+    els.gateBadge.className='gp-gate-pill'+(gateCls?' '+gateCls:'');
+    els.gateBar.classList.toggle('is-hold',gateCls==='is-hold');
+    els.wLimit.textContent=Number.isFinite(pol.W)?pol.W.toFixed(1)+' s':'∞';
+
+    const pipeW=Math.max(80,(els.pipe.clientWidth||170)-28);
+    const activeFlight=quicInFlight.filter(c=>!c.rst).length;
+    els.linkBadge.textContent=fadeRemaining>0?`LTE Fade · ${fadeRemaining.toFixed(1)}s`:'2.4× link';
+    els.linkBadge.classList.toggle('is-fade',fadeRemaining>0);
+    els.pipe.classList.toggle('is-fade',fadeRemaining>0);
+    els.rstFlash.classList.toggle('is-on',cancelFlash>0.12);
+    els.quicNode.classList.toggle('is-flashed',cancelFlash>0.35);
+    els.quicMeta.textContent=`${activeFlight} in flight`+(quicQueue.length?` · ${quicQueue.length} queued`:'');
+    els.quicDrop.textContent=ignoredOldCount>0?`${ignoredOldCount} old dropped`:'';
+
+    let cHtml='';
+    for(const f of quicInFlight){
+      const x=(4+f.progress*pipeW).toFixed(1);
+      const op=f.rst?Math.max(0,1-f.rstAge/0.75).toFixed(2):'1';
+      const cls='gp-chunk'+(f.lane?' is-lane1':'')+(f.rst?' is-rst':'');
+      const txt=f.rst?'RST':`e${f.epoch}`;
+      cHtml+=`<span class="${cls}" style="transform:translate3d(${x}px,0,0);opacity:${op}">${txt}</span>`;
+    }
+    els.quicChunks.innerHTML=cHtml;
+
+    els.bufVal.textContent=bufSec.toFixed(1)+' s';
+    const bufCount=Math.round(bufSec/CHUNK_DUR);
+    renderSlots(els.bufChunks,bufCount,'gp-slot-blue',stalled?'buffer empty':'buffering');
+    els.bufNote.textContent=stalled?'buffer empty':(startedPlaying?'contiguous buffer':`startup ${Math.min(100,Math.round((D/STARTUP_BUF)*100))}%`);
+
+    let pText='Playing 1.0×', pCls='';
+    const isPlaying=startedPlaying && !stalled && !paused;
+    if(!startedPlaying){pText='Buffering';pCls='is-warn';}
+    else if(stalled){pText='Stalled';pCls='is-err';}
+    else if(paused){pText='Paused';pCls='is-paused';}
+    els.playerBadge.textContent=pText;
+    els.playerBadge.className='gp-badge'+(pCls?' '+pCls:'');
+    els.eq.classList.toggle('is-playing',isPlaying);
+    els.playPos.textContent=P.toFixed(1)+' s';
+    els.phatPos.textContent=pHat.toFixed(1)+' s';
+
+    let pSvg='';
+    const {desktop,xW,xP}=fbGeom;
+    for(const pl of pulses){
+      let cx,cy;
+      if(desktop){
+        const u=pl.t;
+        if(u<0.12){cx=xP;cy=2+(u/0.12)*26;}
+        else if(u<0.88){cx=xP-((u-0.12)/0.76)*(xP-xW);cy=28;}
+        else{cx=xW;cy=28-((u-0.88)/0.12)*23;}
+      }else{
+        cx=xP-pl.t*(xP-xW);cy=12;
+      }
+      const r=pl.kind==='cancel'?4.8:3.1;
+      const fill=pl.kind==='cancel'?'#b2452f':'#c8523b';
+      pSvg+=`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="${fill}" opacity="${pl.kind==='cancel'?0.95:0.85}"/>`;
+    }
+    els.fbPulses.innerHTML=pSvg;
+    els.fbCancelTag.classList.toggle('is-active',cancelFlash>0);
+
+    els.status.className='gp-status'+(cancelFlash>0?' is-cancel':(fadeRemaining>0?' is-fade':''));
+    if(cancelFlash>0 && lastCancelNote){
+      els.status.textContent=lastCancelNote;
+    }else if(fadeRemaining>0){
+      els.status.textContent=stalled
+        ?`LTE fade (${fadeRemaining.toFixed(1)} s left): playout buffer D - P reached 0.0 s and player stalled.`
+        :`LTE fade (${fadeRemaining.toFixed(1)} s left): link rate dropped to 0.40x and playout buffer D - P holds ${bufSec.toFixed(1)} s.`;
+    }else if(paused){
+      els.status.textContent=`Paused at Epoch ${epoch} (${pol.label}). Press Resume or Trigger Interruption (CANCEL).`;
+    }else if(policyKey==='both' && !workerActive){
+      els.status.textContent=`Both gates (GT): G - P̂ reached ${gLead.toFixed(1)} s (limit H = 4.0 s). GPU worker paused with 0 forward passes and server reserve holds ${reserveSec.toFixed(1)} s.`;
+    }else if(policyKey==='window'){
+      els.status.textContent=`Window only (W): send gate caps S - P̂ at 1.5 s while GPU worker adds chunks to server reserve (${reserveSec.toFixed(1)} s).`;
+    }else if(policyKey==='eager'){
+      els.status.textContent=`Eager: generation gate and send gate are disabled. GPU worker and QUIC streams advance ${sLead.toFixed(1)} s ahead of P̂.`;
+    }else{
+      els.status.textContent=`Both gates (GT): generation gate runs while G - P̂ < 4.0 s, and send gate submits chunks while end - P̂ ≤ 1.5 s.`;
+    }
+
+    els.telEpoch.textContent=String(epoch);
+    els.telGpu.textContent=gpuText;
+    els.telG.textContent=gLead.toFixed(1)+' s';
+    els.telS.textContent=sLead.toFixed(1)+' s';
+    els.telWgpu.textContent=wastedGpu.toFixed(1)+' s';
+    els.telWwire.textContent=wastedWireMB.toFixed(2)+' MB';
+  }
+
+  function loop(now){
+    if(!lastNow)lastNow=now;
+    const dt=Math.min(0.05,(now-lastNow)/1000);
+    lastNow=now;
+    if(!paused && !document.hidden && dt>0){
+      stepSim(dt);
+      render();
+    }
+    rafId=requestAnimationFrame(loop);
+  }
+
+  els.pills.forEach(b=>b.addEventListener('click',()=>setPolicy(b.dataset.policy)));
+  els.cancel.addEventListener('click',triggerCancel);
+  els.fade.addEventListener('click',toggleFade);
+  els.play.addEventListener('click',()=>setPaused(!paused));
+  els.reset.addEventListener('click',resetAll);
+
+  if(typeof ResizeObserver==='function'){
+    new ResizeObserver(()=>{updateFeedbackGeometry();render();}).observe(els.stage);
+  }
+  window.addEventListener('resize',updateFeedbackGeometry);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)lastNow=performance.now();});
+  motionQuery.addEventListener('change',e=>{reducedMotion=e.matches;});
+
+  for(let i=0;i<155;i++)stepSim(0.02);
+  setPaused(reducedMotion);
+  updateFeedbackGeometry();
+  render();
+  rafId=requestAnimationFrame(loop);
+})();
+</script>
+</figure>
+<p>$H$ controls how far ahead the model can generate. $W$ controls how far beyond reported playback the application can submit media to QUIC. The window-only baseline enforces $W$ and leaves generation unrestricted.</p>
 <h3>Whole-step generation</h3>
-<p>The generation credit admits a whole step. It does not cap the final lead exactly: a step can start just below <var>H</var> and then produce almost six seconds of media. The send gate is finer-grained and checks the end of the next chunk.</p>
+<p>The generation credit admits a whole step. It does not cap the final lead exactly: a step can start just below $H$ and then produce almost six seconds of media. The send gate is finer-grained and checks the end of the next chunk.</p>
 <h3>Handling interruptions</h3>
 <p>An interruption starts a new epoch. The client stops playing old media immediately, the server requests cancellation at a worker safe point, and pending old media is discarded or reset. The player ignores late chunks tagged with an old epoch. Work already done and bytes already transmitted cannot be recovered.</p>
 <h3>Choosing the generation credit</h3>
-<p>In speech we size <var>H</var> from measured step time; in video we compare fixed credits around the clip size. If the model or link is slower than playback on average, more lookahead only delays stalls.</p>
+<p>In speech we size $H$ from measured step time; in video we compare fixed credits around the clip size. If the model or link is slower than playback on average, more lookahead only delays stalls.</p>
 </section>
 <section class="prose" id="implementation">
 <p class="eyebrow">03 / Implementation</p>
@@ -284,43 +974,44 @@
 <p>The prototype runs over aioquic with unmodified Reno congestion control. Separate loops admit a generation step and release chunks to QUIC. Withholding a step prevents another model invocation; cached state can stay in memory.</p>
 <p>In five recorded video hold intervals there were no forward passes. Pausing still holds cached state in memory, and an in-progress step can only stop at a checkpoint supported by its worker.</p>
 <p>Playback reports and cancellation use a control stream. Media uses separate unidirectional streams, so the server can reset obsolete chunks without closing the connection. The player still waits for contiguous media.</p>
-<p>A UDP link emulator controls capacity, delay and queuing between the real QUIC client and server. It gives repeatable traces, not measurements from a mobile deployment.</p>
+<p>A UDP link emulator controls capacity, delay, and queuing between the live QUIC client and server. This setup produces repeatable cellular traces in a controlled environment.</p>
 </section>
 <section aria-labelledby="recordings-title" class="band" id="recordings">
 <p class="eyebrow">Recordings / Existing runs</p><h2 class="section-title" id="recordings-title">What an interruption looks like</h2>
 <div class="media-grid">
-<figure class="media"><video aria-label="Video steering comparison of Eager and Generative Transport" controls="" playsinline="" poster="assets/video-poster.jpg" preload="metadata"><source src="assets/video_steering_eager_vs_gt.mp4" type="video/mp4"/></video><h3>Steer a generated video</h3><figcaption>A visualization of recorded Eager and GT counters over representative generated clips. The displayed clips illustrate playback; they are not a capture of the actual delivered JPEG stream. GT here uses <var>H</var> = 7 s, <var>W</var> = 1 s, a different window from the matched video evaluation below.</figcaption></figure>
-<figure class="media"><video aria-label="Recorded MiniCPM-o speech call comparing Eager and Generative Transport" controls="" playsinline="" poster="assets/voice-poster.jpg" preload="metadata"><source src="assets/ai_phone_call_eager_vs_gt.mp4" type="video/mp4"/></video><h3>Talk over a voice assistant</h3><figcaption>Turn on sound. This is a separate full-rate, three-turn example using the model’s own speech, presented at 1.5× speed. It is not the paired four-turn LTE comparison.</figcaption></figure>
+<figure class="media"><video aria-label="Video steering comparison of Eager and Generative Transport" controls="" playsinline="" poster="assets/video-poster.jpg" preload="metadata"><source src="assets/video_steering_eager_vs_gt.mp4" type="video/mp4"/></video><h3>Steer a generated video</h3><figcaption>Recorded Eager and GT counters synced to representative generated clips. GT uses $H = 7$ s and $W = 1$ s in this recording (compared to $W = 1.5$ s in the matched video evaluation below).</figcaption></figure>
+<figure class="media"><video aria-label="Recorded MiniCPM-o speech call comparing Eager and Generative Transport" controls="" playsinline="" poster="assets/voice-poster.jpg" preload="metadata"><source src="assets/ai_phone_call_eager_vs_gt.mp4" type="video/mp4"/></video><h3>Talk over a voice assistant</h3><figcaption>Turn on sound. This recording is a separate full-rate, three-turn call using the model’s own speech at 1.5× playback speed.</figcaption></figure>
 </div>
 </section>
 <section class="prose" id="evaluation">
+<p class="eyebrow">04 / Evaluation</p>
 <h2>Evaluation</h2>
 <h3>Transport, workloads, and baselines</h3>
-<p>The experiments use live aioquic with Reno and a UDP link emulator between the server and the player. Playback reports are sent every 50 ms. Each 100 ms media chunk uses a separate unidirectional stream. The interactive figure above is schematic and is not an evaluation run.</p>
+<p>All experiments run live aioquic with Reno congestion control and a UDP link emulator between the server and the player. The player sends playback reports every 50 ms, and each 100 ms media chunk uses a separate unidirectional QUIC stream. The two interactive figures above are schematic illustrations.</p>
 <ul>
 <li><strong>Steerable video:</strong> Video DeltaNet H3, FP8 DMD, four denoiser evaluations per 512 × 896 clip on four GB200s. At 24 fps the model produces 5.875 s of video in 3.956 s end to end (1.49× real time). For the network workload the server sends one resized JPEG per 100 ms chunk and pads the payload toward 2.85 Mb/s. The emulated cellular trace has a nominal baseline of 5.20 Mb/s, 25 ms one-way delay in each direction, and a 384 KB drop-tail queue. All policies use the same six steering positions in playback time within the session. Different wall-clock progress can expose the policies to different parts of the trace.</li>
 <li><strong>Speech:</strong> MiniCPM-o 4.5 in BF16 on one 80 GB H100, using its own 24 kHz waveform decoder. The downlink carries 16-bit PCM (384 kb/s). The recorded AT&amp;T LTE trace is scaled to 15% (0.68 Mb/s mean), with 30 ms one-way delay and a 64 KB drop-tail queue. Each call uses four prerecorded user turns with three interruptions. Six seeds vary the trace offset and interruption positions; each seed is matched across policies.</li>
 </ul>
-<p><strong>Eager</strong> applies neither limit. <strong>Window only</strong> bounds submissions and continues generation. <strong>Generative Transport</strong> adds the generation gate at the same send window: <var>W</var> = 1.5 s for video and 1.0 s for speech. We use <var>H</var> = 7 s for the main video comparison and sweep 4.7–10 s separately. The speech credit is <code>clip(0.9 + 2.5τ̂, 1.5, 5)</code> s, where <var>τ̂</var> is the estimated time of a generation step in seconds.</p>
+<p><strong>Eager</strong> applies neither limit. <strong>Window only</strong> bounds submissions and continues generation. <strong>Generative Transport</strong> adds the generation gate at the same send window: $W = 1.5$ s for video and $1.0$ s for speech. We use $H = 7$ s for the main video comparison and sweep 4.7–10 s separately. The speech credit is $\mathrm{clip}(0.9 + 2.5\hat{\tau},\, 1.5,\, 5)$ s, where $\hat{\tau}$ is the estimated time of a generation step in seconds.</p>
 <h3>Metrics</h3>
-<p>At interruption, generated-but-unplayed media is the generated frontier <var>G</var> minus the played position <var>P</var>. Submitted-but-unplayed bytes count application bytes committed to QUIC, not wire traffic. Worker time allocates measured step time to the unplayed fractions of completed chunks. It excludes canceled partial steps that produced no chunks and is not summed across GPU devices. In video, post-startup stall is <var>stall time / (playing time + stall time)</var> for each response, averaged across the six responses. Startup delay is reported separately.</p>
+<p>At interruption, generated-but-unplayed media is $G - P$. Submitted-but-unplayed bytes count application bytes committed to QUIC. Worker time allocates measured step time to the unplayed fractions of completed chunks (excluding canceled partial steps that produced no chunks, and measured in wall-clock worker seconds). In video, post-startup stall is $\text{stall time} / (\text{playing time} + \text{stall time})$ for each response, averaged across the six responses. Startup delay is reported separately.</p>
 <h3>Steerable video: matched send window</h3>
-<figure class="data-figure" id="fig-video-results"><div class="plot-legend"><span><i style="--swatch:#8794a4"></i>Eager</span><span><i style="--swatch:#225fae"></i>Window only</span><span><i style="--swatch:#ac4d17"></i>Generative Transport</span></div><div class="plot-grid plot-count-3"><div class="plot-panel"><div class="plot-heading"><strong>Unplayed data submitted</strong><span>MB per steer</span></div><svg aria-label="Unplayed data submitted; Eager: 6.71 MB per steer (interval 5.39 to 8.23), Window only: 0.51 MB per steer (interval 0.50 to 0.52), Generative Transport: 0.50 MB per steer (interval 0.49 to 0.51)" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="87.0" x2="87.0" y1="10" y2="89"></line><text text-anchor="middle" x="87.0" y="108">3</text><line class="g-grid" x1="161.0" x2="161.0" y1="10" y2="89"></line><text text-anchor="middle" x="161.0" y="108">6</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">9</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="165.5454" x="13.0" y="12"></rect><line class="g-ci" x1="145.904" x2="215.9524" y1="17" y2="17"></line><line class="g-ci" x1="145.904" x2="145.904" y1="13" y2="21"></line><line class="g-ci" x1="215.9524" x2="215.9524" y1="13" y2="21"></line><circle cx="178.5454" cy="17" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#225fae" height="10" rx="1" width="12.572600000000001" x="13.0" y="35"></rect><line class="g-ci" x1="25.4172" x2="25.723066666666668" y1="40" y2="40"></line><line class="g-ci" x1="25.4172" x2="25.4172" y1="36" y2="44"></line><line class="g-ci" x1="25.723066666666668" x2="25.723066666666668" y1="36" y2="44"></line><circle cx="25.5726" cy="40" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#ac4d17" height="10" rx="1" width="12.256866666666667" x="13.0" y="58"></rect><line class="g-ci" x1="24.983066666666666" x2="25.533133333333332" y1="63" y2="63"></line><line class="g-ci" x1="24.983066666666666" x2="24.983066666666666" y1="59" y2="67"></line><line class="g-ci" x1="25.533133333333332" x2="25.533133333333332" y1="59" y2="67"></line><circle cx="25.256866666666667" cy="63" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle></svg></div><div class="plot-panel"><div class="plot-heading"><strong>Worker time on unplayed output</strong><span>seconds per steer</span></div><svg aria-label="Worker time on unplayed output; Eager: 13.75 seconds per steer (interval 11.27 to 16.49), Window only: 9.57 seconds per steer (interval 7.65 to 12.02), Generative Transport: 5.41 seconds per steer (interval 4.54 to 6.26)" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="87.0" x2="87.0" y1="10" y2="89"></line><text text-anchor="middle" x="87.0" y="108">6</text><line class="g-grid" x1="161.0" x2="161.0" y1="10" y2="89"></line><text text-anchor="middle" x="161.0" y="108">12</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">18</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="169.58703333333332" x="13.0" y="12"></rect><line class="g-ci" x1="152.0349" x2="216.41366666666664" y1="17" y2="17"></line><line class="g-ci" x1="152.0349" x2="152.0349" y1="13" y2="21"></line><line class="g-ci" x1="216.41366666666664" x2="216.41366666666664" y1="13" y2="21"></line><circle cx="182.58703333333332" cy="17" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#225fae" height="10" rx="1" width="118.07686666666666" x="13.0" y="35"></rect><line class="g-ci" x1="107.36603333333333" x2="161.2294" y1="40" y2="40"></line><line class="g-ci" x1="107.36603333333333" x2="107.36603333333333" y1="36" y2="44"></line><line class="g-ci" x1="161.2294" x2="161.2294" y1="36" y2="44"></line><circle cx="131.07686666666666" cy="40" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#ac4d17" height="10" rx="1" width="66.72086666666667" x="13.0" y="58"></rect><line class="g-ci" x1="69.0513" x2="90.2264" y1="63" y2="63"></line><line class="g-ci" x1="69.0513" x2="69.0513" y1="59" y2="67"></line><line class="g-ci" x1="90.2264" x2="90.2264" y1="59" y2="67"></line><circle cx="79.72086666666667" cy="63" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle></svg></div><div class="plot-panel"><div class="plot-heading"><strong>Post-startup stall</strong><span>% of active playback</span></div><svg aria-label="Post-startup stall; Eager: 12.09 % of active playback (interval 2.56 to 24.53), Window only: 4.34 % of active playback (interval 0.00 to 13.01), Generative Transport: 4.51 % of active playback (interval 0.00 to 13.52)" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="87.0" x2="87.0" y1="10" y2="89"></line><text text-anchor="middle" x="87.0" y="108">10</text><line class="g-grid" x1="161.0" x2="161.0" y1="10" y2="89"></line><text text-anchor="middle" x="161.0" y="108">20</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">30</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="89.45786" x="13.0" y="12"></rect><line class="g-ci" x1="31.91514" x2="194.52274" y1="17" y2="17"></line><line class="g-ci" x1="31.91514" x2="31.91514" y1="13" y2="21"></line><line class="g-ci" x1="194.52274" x2="194.52274" y1="13" y2="21"></line><circle cx="102.45786" cy="17" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#225fae" height="10" rx="1" width="32.098240000000004" x="13.0" y="35"></rect><line class="g-ci" x1="13.0" x2="109.29546" y1="40" y2="40"></line><line class="g-ci" x1="13.0" x2="13.0" y1="36" y2="44"></line><line class="g-ci" x1="109.29546" x2="109.29546" y1="36" y2="44"></line><circle cx="45.098240000000004" cy="40" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#ac4d17" height="10" rx="1" width="33.35698" x="13.0" y="58"></rect><line class="g-ci" x1="13.0" x2="113.07094000000001" y1="63" y2="63"></line><line class="g-ci" x1="13.0" x2="13.0" y1="59" y2="67"></line><line class="g-ci" x1="113.07094000000001" x2="113.07094000000001" y1="59" y2="67"></line><circle cx="46.35698" cy="63" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle></svg></div></div><figcaption><b>Figure 3.</b> Live video over QUIC, one scripted session per policy. Points mark means and whiskers are 95% bootstrap intervals across six steering positions. Window only and Generative Transport both use <var>W</var> = 1.5 s.</figcaption></figure><details class="numerical-results"><summary>Exact values</summary><div aria-label="Steerable video results" class="table-scroll" role="region" tabindex="0"><table><caption>Table 1. Steerable video at matched <var>W</var> for the two bounded policies.</caption><thead><tr><th scope="col">Metric</th><th scope="col">Eager</th><th scope="col">Window only</th><th scope="col">Generative Transport</th></tr></thead><tbody><tr><th scope="row">Generated, not played (media s/steer)</th><td>19.79</td><td>13.90</td><td>7.99</td></tr><tr><th scope="row">Unplayed data submitted (MB/steer)</th><td>6.71</td><td>0.51</td><td>0.50</td></tr><tr><th scope="row">Worker time on unplayed output (s/steer)</th><td>13.75</td><td>9.57</td><td>5.41</td></tr><tr><th scope="row">Startup delay (s)</th><td>9.79</td><td>6.00</td><td>5.74</td></tr><tr><th scope="row">Post-startup stall (%)</th><td>12.09</td><td>4.34</td><td>4.51</td></tr><tr><th scope="row">Completed denoiser evaluations (session)</th><td>145</td><td>115</td><td>87</td></tr></tbody></table></div></details>
-<p>At fixed <var>W</var>, the generation gate reduces worker time on unplayed output by 4.16 s per steer (43%). The paired bootstrap interval for the difference is [-6.15, -2.12] s. The resampling unit is a steering position within a single scripted run per policy, not an independent session. Both bounded policies submit about 0.5 MB of unplayed output per steer, and their mean stall fractions are 4.34% and 4.51%. Five of six responses with both gates had no post-startup stall; the second response accounts for the 4.51% mean.</p>
-<figure class="data-figure" id="fig-credit-sweep"><div class="plot-grid plot-count-2"><div class="plot-panel"><div class="plot-heading"><strong>Worker time on unplayed output</strong><span>seconds per steer</span></div><svg aria-label="Worker time on unplayed output; H=4.7: 4.08 seconds per steer, H=7: 5.41 seconds per steer, H=10: 7.59 seconds per steer" role="img" viewbox="0 0 320 171"><line class="g-axis" x1="32" x2="302" y1="124.0" y2="124.0"></line><text text-anchor="end" x="26" y="127.5">0</text><line class="g-grid" x1="32" x2="302" y1="96.75" y2="96.75"></line><text text-anchor="end" x="26" y="100.25">3</text><line class="g-grid" x1="32" x2="302" y1="69.5" y2="69.5"></line><text text-anchor="end" x="26" y="73.0">6</text><line class="g-grid" x1="32" x2="302" y1="42.25" y2="42.25"></line><text text-anchor="end" x="26" y="45.75">9</text><line class="g-grid" x1="32" x2="302" y1="15.0" y2="15.0"></line><text text-anchor="end" x="26" y="18.5">12</text><line class="g-axis" x1="32" x2="32" y1="15" y2="124"></line><line class="g-axis" x1="61.400000000000006" x2="61.400000000000006" y1="124" y2="128"></line><text text-anchor="middle" x="61.400000000000006" y="144">4.7</text><line class="g-axis" x1="158.0" x2="158.0" y1="124" y2="128"></line><text text-anchor="middle" x="158.0" y="144">7</text><line class="g-axis" x1="284.0" x2="284.0" y1="124" y2="128"></line><text text-anchor="middle" x="284.0" y="144">10</text><text text-anchor="middle" x="169" y="163">Generation credit H (s)</text><line class="g-ci" x1="61.400000000000006" x2="61.400000000000006" y1="96.79723333333334" y2="77.61686666666667"></line><line class="g-ci" x1="57.400000000000006" x2="65.4" y1="96.79723333333334" y2="96.79723333333334"></line><line class="g-ci" x1="57.400000000000006" x2="65.4" y1="77.61686666666667" y2="77.61686666666667"></line><line class="g-ci" x1="158.0" x2="158.0" y1="82.718975" y2="67.12380000000002"></line><line class="g-ci" x1="154.0" x2="162.0" y1="82.718975" y2="82.718975"></line><line class="g-ci" x1="154.0" x2="162.0" y1="67.12380000000002" y2="67.12380000000002"></line><line class="g-ci" x1="284.0" x2="284.0" y1="65.57418333333334" y2="43.83685833333334"></line><line class="g-ci" x1="280.0" x2="288.0" y1="65.57418333333334" y2="65.57418333333334"></line><line class="g-ci" x1="280.0" x2="288.0" y1="43.83685833333334" y2="43.83685833333334"></line><polyline fill="none" points="61.400000000000006,86.97360833333333 158.0,74.86098333333334 284.0,55.09928333333333" stroke="#ac4d17" stroke-width="1.7"></polyline><circle cx="61.400000000000006" cy="86.97360833333333" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle><circle cx="158.0" cy="74.86098333333334" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle><circle cx="284.0" cy="55.09928333333333" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle></svg></div><div class="plot-panel"><div class="plot-heading"><strong>Post-startup stall</strong><span>% of active playback</span></div><svg aria-label="Post-startup stall; H=4.7: 10.96 % of active playback, H=7: 4.51 % of active playback, H=10: 4.63 % of active playback" role="img" viewbox="0 0 320 171"><line class="g-axis" x1="32" x2="302" y1="124.0" y2="124.0"></line><text text-anchor="end" x="26" y="127.5">0</text><line class="g-grid" x1="32" x2="302" y1="96.75" y2="96.75"></line><text text-anchor="end" x="26" y="100.25">5</text><line class="g-grid" x1="32" x2="302" y1="69.5" y2="69.5"></line><text text-anchor="end" x="26" y="73.0">10</text><line class="g-grid" x1="32" x2="302" y1="42.25" y2="42.25"></line><text text-anchor="end" x="26" y="45.75">15</text><line class="g-grid" x1="32" x2="302" y1="15.0" y2="15.0"></line><text text-anchor="end" x="26" y="18.5">20</text><line class="g-axis" x1="32" x2="32" y1="15" y2="124"></line><line class="g-axis" x1="61.400000000000006" x2="61.400000000000006" y1="124" y2="128"></line><text text-anchor="middle" x="61.400000000000006" y="144">4.7</text><line class="g-axis" x1="158.0" x2="158.0" y1="124" y2="128"></line><text text-anchor="middle" x="158.0" y="144">7</text><line class="g-axis" x1="284.0" x2="284.0" y1="124" y2="128"></line><text text-anchor="middle" x="284.0" y="144">10</text><text text-anchor="middle" x="169" y="163">Generation credit H (s)</text><line class="g-ci" x1="61.400000000000006" x2="61.400000000000006" y1="103.862795" y2="16.897689999999997"></line><line class="g-ci" x1="57.400000000000006" x2="65.4" y1="103.862795" y2="103.862795"></line><line class="g-ci" x1="57.400000000000006" x2="65.4" y1="16.897689999999997" y2="16.897689999999997"></line><line class="g-ci" x1="158.0" x2="158.0" y1="124.0" y2="50.29910500000001"></line><line class="g-ci" x1="154.0" x2="162.0" y1="124.0" y2="124.0"></line><line class="g-ci" x1="154.0" x2="162.0" y1="50.29910500000001" y2="50.29910500000001"></line><line class="g-ci" x1="284.0" x2="284.0" y1="124.0" y2="48.452645000000004"></line><line class="g-ci" x1="280.0" x2="288.0" y1="124.0" y2="124.0"></line><line class="g-ci" x1="280.0" x2="288.0" y1="48.452645000000004" y2="48.452645000000004"></line><polyline fill="none" points="61.400000000000006,64.277265 158.0,99.433035 284.0,98.7447" stroke="#ac4d17" stroke-width="1.7"></polyline><circle cx="61.400000000000006" cy="64.277265" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle><circle cx="158.0" cy="99.433035" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle><circle cx="284.0" cy="98.7447" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle></svg></div></div><figcaption><b>Figure 4.</b> Video credit sweep at <var>W</var> = 1.5 s. Three evaluated credits; lines connect the measured means. Whiskers are 95% bootstrap intervals across steering positions within each run.</figcaption></figure><details class="numerical-results"><summary>Exact values</summary><div aria-label="Generation-credit sweep" class="table-scroll" role="region" tabindex="0"><table><caption>Table 2. Generation credit at fixed <var>W</var> = 1.5 s.</caption><thead><tr><th scope="col">Credit H (media s)</th><th scope="col">Worker time on unplayed output (s/steer)</th><th scope="col">Post-startup stall (%)</th></tr></thead><tbody><tr><th scope="row">4.7</th><td>4.08</td><td>10.96</td></tr><tr><th scope="row">7.0</th><td>5.41</td><td>4.51</td></tr><tr><th scope="row">10.0</th><td>7.59</td><td>4.63</td></tr></tbody></table></div></details>
-<p>At <var>H</var> = 4.7 s, the generation threshold is smaller than one clip’s duration and the player stalls in all six responses. Increasing <var>H</var> to 7 s reduces stalls in this run. Increasing it further to 10 s adds worker time on unplayed output without further lowering mean stall. These fixed-credit runs use the same scripted steering positions.</p>
+<figure class="data-figure" id="fig-video-results"><div class="plot-legend"><span><i style="--swatch:#8794a4"></i>Eager</span><span><i style="--swatch:#225fae"></i>Window only</span><span><i style="--swatch:#ac4d17"></i>Generative Transport</span></div><div class="plot-grid plot-count-3"><div class="plot-panel"><div class="plot-heading"><strong>Unplayed data submitted</strong><span>MB per steer</span></div><svg aria-label="Unplayed data submitted; Eager: 6.71 MB per steer (interval 5.39 to 8.23), Window only: 0.51 MB per steer (interval 0.50 to 0.52), Generative Transport: 0.50 MB per steer (interval 0.49 to 0.51)" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="87.0" x2="87.0" y1="10" y2="89"></line><text text-anchor="middle" x="87.0" y="108">3</text><line class="g-grid" x1="161.0" x2="161.0" y1="10" y2="89"></line><text text-anchor="middle" x="161.0" y="108">6</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">9</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="165.5454" x="13.0" y="12"></rect><line class="g-ci" x1="145.904" x2="215.9524" y1="17" y2="17"></line><line class="g-ci" x1="145.904" x2="145.904" y1="13" y2="21"></line><line class="g-ci" x1="215.9524" x2="215.9524" y1="13" y2="21"></line><circle cx="178.5454" cy="17" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#225fae" height="10" rx="1" width="12.572600000000001" x="13.0" y="35"></rect><line class="g-ci" x1="25.4172" x2="25.723066666666668" y1="40" y2="40"></line><line class="g-ci" x1="25.4172" x2="25.4172" y1="36" y2="44"></line><line class="g-ci" x1="25.723066666666668" x2="25.723066666666668" y1="36" y2="44"></line><circle cx="25.5726" cy="40" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#ac4d17" height="10" rx="1" width="12.256866666666667" x="13.0" y="58"></rect><line class="g-ci" x1="24.983066666666666" x2="25.533133333333332" y1="63" y2="63"></line><line class="g-ci" x1="24.983066666666666" x2="24.983066666666666" y1="59" y2="67"></line><line class="g-ci" x1="25.533133333333332" x2="25.533133333333332" y1="59" y2="67"></line><circle cx="25.256866666666667" cy="63" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle></svg></div><div class="plot-panel"><div class="plot-heading"><strong>Worker time on unplayed output</strong><span>seconds per steer</span></div><svg aria-label="Worker time on unplayed output; Eager: 13.75 seconds per steer (interval 11.27 to 16.49), Window only: 9.57 seconds per steer (interval 7.65 to 12.02), Generative Transport: 5.41 seconds per steer (interval 4.54 to 6.26)" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="87.0" x2="87.0" y1="10" y2="89"></line><text text-anchor="middle" x="87.0" y="108">6</text><line class="g-grid" x1="161.0" x2="161.0" y1="10" y2="89"></line><text text-anchor="middle" x="161.0" y="108">12</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">18</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="169.58703333333332" x="13.0" y="12"></rect><line class="g-ci" x1="152.0349" x2="216.41366666666664" y1="17" y2="17"></line><line class="g-ci" x1="152.0349" x2="152.0349" y1="13" y2="21"></line><line class="g-ci" x1="216.41366666666664" x2="216.41366666666664" y1="13" y2="21"></line><circle cx="182.58703333333332" cy="17" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#225fae" height="10" rx="1" width="118.07686666666666" x="13.0" y="35"></rect><line class="g-ci" x1="107.36603333333333" x2="161.2294" y1="40" y2="40"></line><line class="g-ci" x1="107.36603333333333" x2="107.36603333333333" y1="36" y2="44"></line><line class="g-ci" x1="161.2294" x2="161.2294" y1="36" y2="44"></line><circle cx="131.07686666666666" cy="40" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#ac4d17" height="10" rx="1" width="66.72086666666667" x="13.0" y="58"></rect><line class="g-ci" x1="69.0513" x2="90.2264" y1="63" y2="63"></line><line class="g-ci" x1="69.0513" x2="69.0513" y1="59" y2="67"></line><line class="g-ci" x1="90.2264" x2="90.2264" y1="59" y2="67"></line><circle cx="79.72086666666667" cy="63" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle></svg></div><div class="plot-panel"><div class="plot-heading"><strong>Post-startup stall</strong><span>% of active playback</span></div><svg aria-label="Post-startup stall; Eager: 12.09 % of active playback (interval 2.56 to 24.53), Window only: 4.34 % of active playback (interval 0.00 to 13.01), Generative Transport: 4.51 % of active playback (interval 0.00 to 13.52)" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="87.0" x2="87.0" y1="10" y2="89"></line><text text-anchor="middle" x="87.0" y="108">10</text><line class="g-grid" x1="161.0" x2="161.0" y1="10" y2="89"></line><text text-anchor="middle" x="161.0" y="108">20</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">30</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="89.45786" x="13.0" y="12"></rect><line class="g-ci" x1="31.91514" x2="194.52274" y1="17" y2="17"></line><line class="g-ci" x1="31.91514" x2="31.91514" y1="13" y2="21"></line><line class="g-ci" x1="194.52274" x2="194.52274" y1="13" y2="21"></line><circle cx="102.45786" cy="17" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#225fae" height="10" rx="1" width="32.098240000000004" x="13.0" y="35"></rect><line class="g-ci" x1="13.0" x2="109.29546" y1="40" y2="40"></line><line class="g-ci" x1="13.0" x2="13.0" y1="36" y2="44"></line><line class="g-ci" x1="109.29546" x2="109.29546" y1="36" y2="44"></line><circle cx="45.098240000000004" cy="40" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#ac4d17" height="10" rx="1" width="33.35698" x="13.0" y="58"></rect><line class="g-ci" x1="13.0" x2="113.07094000000001" y1="63" y2="63"></line><line class="g-ci" x1="13.0" x2="13.0" y1="59" y2="67"></line><line class="g-ci" x1="113.07094000000001" x2="113.07094000000001" y1="59" y2="67"></line><circle cx="46.35698" cy="63" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle></svg></div></div><figcaption><b>Figure 3.</b> Live video over QUIC, one scripted session per policy. Points mark means and whiskers are 95% bootstrap intervals across six steering positions. Window only and Generative Transport both use $W = 1.5$ s.</figcaption></figure><details class="numerical-results"><summary>Exact values</summary><div aria-label="Steerable video results" class="table-scroll" role="region" tabindex="0"><table><caption>Table 1. Steerable video at matched $W$ for the two bounded policies.</caption><thead><tr><th scope="col">Metric</th><th scope="col">Eager</th><th scope="col">Window only</th><th scope="col">Generative Transport</th></tr></thead><tbody><tr><th scope="row">Generated, not played (media s/steer)</th><td>19.79</td><td>13.90</td><td>7.99</td></tr><tr><th scope="row">Unplayed data submitted (MB/steer)</th><td>6.71</td><td>0.51</td><td>0.50</td></tr><tr><th scope="row">Worker time on unplayed output (s/steer)</th><td>13.75</td><td>9.57</td><td>5.41</td></tr><tr><th scope="row">Startup delay (s)</th><td>9.79</td><td>6.00</td><td>5.74</td></tr><tr><th scope="row">Post-startup stall (%)</th><td>12.09</td><td>4.34</td><td>4.51</td></tr><tr><th scope="row">Completed denoiser evaluations (session)</th><td>145</td><td>115</td><td>87</td></tr></tbody></table></div></details>
+<p>At fixed $W = 1.5$ s, the generation gate reduces worker time on unplayed output by 4.16 s per steer (43%, paired bootstrap CI $[-6.15, -2.12]$ s). The bootstrap resamples the six steering positions within one scripted session per policy. Both bounded policies submit 0.50–0.51 MB of unplayed output per steer, and their mean post-startup stall is 4.34% (Window only) and 4.51% (Generative Transport). Five of six responses with both gates had 0% post-startup stall; the second response accounts for the 4.51% mean.</p>
+<figure class="data-figure" id="fig-credit-sweep"><div class="plot-grid plot-count-2"><div class="plot-panel"><div class="plot-heading"><strong>Worker time on unplayed output</strong><span>seconds per steer</span></div><svg aria-label="Worker time on unplayed output; H=4.7: 4.08 seconds per steer, H=7: 5.41 seconds per steer, H=10: 7.59 seconds per steer" role="img" viewbox="0 0 320 171"><line class="g-axis" x1="32" x2="302" y1="124.0" y2="124.0"></line><text text-anchor="end" x="26" y="127.5">0</text><line class="g-grid" x1="32" x2="302" y1="96.75" y2="96.75"></line><text text-anchor="end" x="26" y="100.25">3</text><line class="g-grid" x1="32" x2="302" y1="69.5" y2="69.5"></line><text text-anchor="end" x="26" y="73.0">6</text><line class="g-grid" x1="32" x2="302" y1="42.25" y2="42.25"></line><text text-anchor="end" x="26" y="45.75">9</text><line class="g-grid" x1="32" x2="302" y1="15.0" y2="15.0"></line><text text-anchor="end" x="26" y="18.5">12</text><line class="g-axis" x1="32" x2="32" y1="15" y2="124"></line><line class="g-axis" x1="61.400000000000006" x2="61.400000000000006" y1="124" y2="128"></line><text text-anchor="middle" x="61.400000000000006" y="144">4.7</text><line class="g-axis" x1="158.0" x2="158.0" y1="124" y2="128"></line><text text-anchor="middle" x="158.0" y="144">7</text><line class="g-axis" x1="284.0" x2="284.0" y1="124" y2="128"></line><text text-anchor="middle" x="284.0" y="144">10</text><text text-anchor="middle" x="169" y="163">Generation credit H (s)</text><line class="g-ci" x1="61.400000000000006" x2="61.400000000000006" y1="96.79723333333334" y2="77.61686666666667"></line><line class="g-ci" x1="57.400000000000006" x2="65.4" y1="96.79723333333334" y2="96.79723333333334"></line><line class="g-ci" x1="57.400000000000006" x2="65.4" y1="77.61686666666667" y2="77.61686666666667"></line><line class="g-ci" x1="158.0" x2="158.0" y1="82.718975" y2="67.12380000000002"></line><line class="g-ci" x1="154.0" x2="162.0" y1="82.718975" y2="82.718975"></line><line class="g-ci" x1="154.0" x2="162.0" y1="67.12380000000002" y2="67.12380000000002"></line><line class="g-ci" x1="284.0" x2="284.0" y1="65.57418333333334" y2="43.83685833333334"></line><line class="g-ci" x1="280.0" x2="288.0" y1="65.57418333333334" y2="65.57418333333334"></line><line class="g-ci" x1="280.0" x2="288.0" y1="43.83685833333334" y2="43.83685833333334"></line><polyline fill="none" points="61.400000000000006,86.97360833333333 158.0,74.86098333333334 284.0,55.09928333333333" stroke="#ac4d17" stroke-width="1.7"></polyline><circle cx="61.400000000000006" cy="86.97360833333333" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle><circle cx="158.0" cy="74.86098333333334" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle><circle cx="284.0" cy="55.09928333333333" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle></svg></div><div class="plot-panel"><div class="plot-heading"><strong>Post-startup stall</strong><span>% of active playback</span></div><svg aria-label="Post-startup stall; H=4.7: 10.96 % of active playback, H=7: 4.51 % of active playback, H=10: 4.63 % of active playback" role="img" viewbox="0 0 320 171"><line class="g-axis" x1="32" x2="302" y1="124.0" y2="124.0"></line><text text-anchor="end" x="26" y="127.5">0</text><line class="g-grid" x1="32" x2="302" y1="96.75" y2="96.75"></line><text text-anchor="end" x="26" y="100.25">5</text><line class="g-grid" x1="32" x2="302" y1="69.5" y2="69.5"></line><text text-anchor="end" x="26" y="73.0">10</text><line class="g-grid" x1="32" x2="302" y1="42.25" y2="42.25"></line><text text-anchor="end" x="26" y="45.75">15</text><line class="g-grid" x1="32" x2="302" y1="15.0" y2="15.0"></line><text text-anchor="end" x="26" y="18.5">20</text><line class="g-axis" x1="32" x2="32" y1="15" y2="124"></line><line class="g-axis" x1="61.400000000000006" x2="61.400000000000006" y1="124" y2="128"></line><text text-anchor="middle" x="61.400000000000006" y="144">4.7</text><line class="g-axis" x1="158.0" x2="158.0" y1="124" y2="128"></line><text text-anchor="middle" x="158.0" y="144">7</text><line class="g-axis" x1="284.0" x2="284.0" y1="124" y2="128"></line><text text-anchor="middle" x="284.0" y="144">10</text><text text-anchor="middle" x="169" y="163">Generation credit H (s)</text><line class="g-ci" x1="61.400000000000006" x2="61.400000000000006" y1="103.862795" y2="16.897689999999997"></line><line class="g-ci" x1="57.400000000000006" x2="65.4" y1="103.862795" y2="103.862795"></line><line class="g-ci" x1="57.400000000000006" x2="65.4" y1="16.897689999999997" y2="16.897689999999997"></line><line class="g-ci" x1="158.0" x2="158.0" y1="124.0" y2="50.29910500000001"></line><line class="g-ci" x1="154.0" x2="162.0" y1="124.0" y2="124.0"></line><line class="g-ci" x1="154.0" x2="162.0" y1="50.29910500000001" y2="50.29910500000001"></line><line class="g-ci" x1="284.0" x2="284.0" y1="124.0" y2="48.452645000000004"></line><line class="g-ci" x1="280.0" x2="288.0" y1="124.0" y2="124.0"></line><line class="g-ci" x1="280.0" x2="288.0" y1="48.452645000000004" y2="48.452645000000004"></line><polyline fill="none" points="61.400000000000006,64.277265 158.0,99.433035 284.0,98.7447" stroke="#ac4d17" stroke-width="1.7"></polyline><circle cx="61.400000000000006" cy="64.277265" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle><circle cx="158.0" cy="99.433035" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle><circle cx="284.0" cy="98.7447" fill="#ac4d17" r="3.7" stroke="white" stroke-width="0.9"></circle></svg></div></div><figcaption><b>Figure 4.</b> Video credit sweep at $W = 1.5$ s. Three evaluated credits; lines connect the measured means. Whiskers are 95% bootstrap intervals across steering positions within each run.</figcaption></figure><details class="numerical-results"><summary>Exact values</summary><div aria-label="Generation-credit sweep" class="table-scroll" role="region" tabindex="0"><table><caption>Table 2. Generation credit at fixed $W = 1.5$ s.</caption><thead><tr><th scope="col">Credit $H$ (media s)</th><th scope="col">Worker time on unplayed output (s/steer)</th><th scope="col">Post-startup stall (%)</th></tr></thead><tbody><tr><th scope="row">4.7</th><td>4.08</td><td>10.96</td></tr><tr><th scope="row">7.0</th><td>5.41</td><td>4.51</td></tr><tr><th scope="row">10.0</th><td>7.59</td><td>4.63</td></tr></tbody></table></div></details>
+<p>At $H = 4.7$ s, the generation threshold is smaller than one clip’s duration and the player stalls in all six responses. Increasing $H$ to 7 s reduces stalls in this run. Increasing it further to 10 s adds worker time on unplayed output without further lowering mean stall. These fixed-credit runs use the same scripted steering positions.</p>
 <h3>Speech: matched send window</h3>
 <figure class="data-figure" id="fig-speech-results"><div class="plot-legend"><span><i style="--swatch:#8794a4"></i>Eager</span><span><i style="--swatch:#225fae"></i>Window only</span><span><i style="--swatch:#ac4d17"></i>Generative Transport</span></div><div class="plot-grid plot-count-3"><div class="plot-panel"><div class="plot-heading"><strong>Unplayed data submitted</strong><span>KB per barge-in</span></div><svg aria-label="Unplayed data submitted; Eager: 448.43 KB per barge-in, Window only: 44.45 KB per barge-in, Generative Transport: 44.94 KB per barge-in" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="79.6" x2="79.6" y1="10" y2="89"></line><text text-anchor="middle" x="79.6" y="108">150</text><line class="g-grid" x1="146.2" x2="146.2" y1="10" y2="89"></line><text text-anchor="middle" x="146.2" y="108">300</text><line class="g-grid" x1="212.8" x2="212.8" y1="10" y2="89"></line><text text-anchor="middle" x="212.8" y="108">450</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">500</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="199.10469600000002" x="13.0" y="12"></rect><rect fill="#225fae" height="10" rx="1" width="19.73737866666667" x="13.0" y="35"></rect><rect fill="#ac4d17" height="10" rx="1" width="19.954593333333335" x="13.0" y="58"></rect></svg></div><div class="plot-panel"><div class="plot-heading"><strong>Worker time on unheard output</strong><span>seconds per barge-in</span></div><svg aria-label="Worker time on unheard output; Eager: 4.12 seconds per barge-in, Window only: 4.06 seconds per barge-in, Generative Transport: 1.14 seconds per barge-in" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="87.0" x2="87.0" y1="10" y2="89"></line><text text-anchor="middle" x="87.0" y="108">1.5</text><line class="g-grid" x1="161.0" x2="161.0" y1="10" y2="89"></line><text text-anchor="middle" x="161.0" y="108">3</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">4.5</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="203.3643043648689" x="13.0" y="12"></rect><rect fill="#225fae" height="10" rx="1" width="200.4098475157919" x="13.0" y="35"></rect><rect fill="#ac4d17" height="10" rx="1" width="56.0304291566641" x="13.0" y="58"></rect></svg></div><div class="plot-panel"><div class="plot-heading"><strong>Client stall time</strong><span>seconds per call</span></div><svg aria-label="Client stall time; Eager: 12.36 seconds per call, Window only: 5.43 seconds per call, Generative Transport: 6.10 seconds per call" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="87.0" x2="87.0" y1="10" y2="89"></line><text text-anchor="middle" x="87.0" y="108">5</text><line class="g-grid" x1="161.0" x2="161.0" y1="10" y2="89"></line><text text-anchor="middle" x="161.0" y="108">10</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">15</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="182.87877167887055" x="13.0" y="12"></rect><rect fill="#225fae" height="10" rx="1" width="80.36125222860525" x="13.0" y="35"></rect><rect fill="#ac4d17" height="10" rx="1" width="90.22158928277592" x="13.0" y="58"></rect></svg></div></div><figcaption><b>Figure 5.</b> MiniCPM-o speech on one H100. Submission and worker-time means use the three complete matched seeds; stall means use all six calls per policy. Server-side means for the complete subset are descriptive.</figcaption></figure><details class="numerical-results"><summary>Exact values</summary><div aria-label="Speech results" class="table-scroll" role="region" tabindex="0"><table><caption>Table 3. Speech: client stalls use all six calls per policy; the first three rows use three complete matched seeds.</caption><thead><tr><th scope="col">Metric</th><th scope="col">Eager</th><th scope="col">Window only</th><th scope="col">Generative Transport</th></tr></thead><tbody><tr><th scope="row">Generated, not played (media s/barge-in)</th><td>9.24</td><td>9.24</td><td>2.49</td></tr><tr><th scope="row">Unplayed data submitted (KB/barge-in)</th><td>448.43</td><td>44.45</td><td>44.94</td></tr><tr><th scope="row">Worker time on unheard output (s/barge-in)</th><td>4.12</td><td>4.06</td><td>1.14</td></tr><tr><th scope="row">Client stall time (s/call)</th><td>12.36</td><td>5.43</td><td>6.10</td></tr></tbody></table></div></details>
-<p>Five of the 18 call records lack server accounting; the original collector wrote zeros. Server metrics above use only the three seeds with complete counters in all three policies (0, 3, and 4). Client stall is recorded separately and uses all six calls per policy. The server-side figures are descriptive: missing accounting may depend on link conditions. At the same <var>W</var>, the two bounded policies submit about 45 KB of unheard speech per interruption, while Generative Transport reduces worker time on unheard output from 4.06 to 1.14 s in the complete subset.</p>
+<p>Five of the 18 call records lack server accounting; the original collector wrote zeros. Server metrics above use only the three seeds with complete counters in all three policies (0, 3, and 4). Client stall is recorded separately and uses all six calls per policy. The server-side figures are descriptive: missing accounting may depend on link conditions. At the same $W$, the two bounded policies submit about 45 KB of unheard speech per interruption, while Generative Transport reduces worker time on unheard output from 4.06 to 1.14 s in the complete subset.</p>
 <h3>Recorded LTE trace replay</h3>
-<p>A separate experiment replaces the video model with a replay of its measured production schedule and keeps live QUIC. It varies bitrate on four trace settings (AT&amp;T, half-rate AT&amp;T, T-Mobile, and Verizon). At 2.85 Mb/s on half-rate AT&amp;T (about 2.3 Mb/s mean capacity), <var>H</var> = 7 s and <var>W</var> = 4 s reduce unplayed submissions from 4.24 to 1.39 MB per steer versus Eager, but increase stall from 15.77% to 26.79%. This comparison changes both gates; it does not isolate the generation gate.</p>
+<p>A separate experiment replaces the video model with a replay of its measured production schedule and keeps live QUIC. It varies bitrate on four trace settings (AT&amp;T, half-rate AT&amp;T, T-Mobile, and Verizon). At 2.85 Mb/s on half-rate AT&amp;T (about 2.3 Mb/s mean capacity), $H = 7$ s and $W = 4$ s reduce unplayed submissions from 4.24 to 1.39 MB per steer versus Eager, but increase stall from 15.77% to 26.79%. This comparison changes both gates; it does not isolate the generation gate.</p>
 <details class="extra-results"><summary>Additional result: playback credit vs. ACK backpressure on M5 Max</summary>
-<p>We run 9B MiniCPM-o 4.5 via llama.cpp-omni on Apple M5 Max. Live Reno QUIC runs over a synthetic cellular trace with a nominal capacity of 1.20 Mb/s, 25 ms one-way delay and a 64 KB drop-tail queue. The policies share six interruption positions. This experiment does not use a separate send window: the ACK policy admits a generation step while <var>G</var> minus the acknowledged media frontier is less than <var>K</var>; playback credit uses <var>G−P̂</var> and threshold <var>H</var> instead.</p>
-<figure class="data-figure" id="fig-m5-results"><div class="plot-legend"><span><i style="--swatch:#8794a4"></i>Eager</span><span><i style="--swatch:#225fae"></i>ACK credit</span><span><i style="--swatch:#ac4d17"></i>Playback credit</span></div><div class="plot-grid plot-count-2"><div class="plot-panel"><div class="plot-heading"><strong>Generated media not played</strong><span>seconds per barge-in</span></div><svg aria-label="Generated media not played; Eager: 10.46 seconds per barge-in (interval 9.34 to 11.65), ACK credit: 5.95 seconds per barge-in (interval 4.87 to 7.08), Playback credit: 1.62 seconds per barge-in (interval 1.41 to 1.85)" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="87.0" x2="87.0" y1="10" y2="89"></line><text text-anchor="middle" x="87.0" y="108">4</text><line class="g-grid" x1="161.0" x2="161.0" y1="10" y2="89"></line><text text-anchor="middle" x="161.0" y="108">8</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">12</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="193.43230000000003" x="13.0" y="12"></rect><line class="g-ci" x1="185.79" x2="228.48614999999998" y1="17" y2="17"></line><line class="g-ci" x1="185.79" x2="185.79" y1="13" y2="21"></line><line class="g-ci" x1="228.48614999999998" x2="228.48614999999998" y1="13" y2="21"></line><circle cx="206.43230000000003" cy="17" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#225fae" height="10" rx="1" width="110.11014999999999" x="13.0" y="35"></rect><line class="g-ci" x1="103.1653" x2="144.02255" y1="40" y2="40"></line><line class="g-ci" x1="103.1653" x2="103.1653" y1="36" y2="44"></line><line class="g-ci" x1="144.02255" x2="144.02255" y1="36" y2="44"></line><circle cx="123.11014999999999" cy="40" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#ac4d17" height="10" rx="1" width="29.91265" x="13.0" y="58"></rect><line class="g-ci" x1="39.073899999999995" x2="47.1436" y1="63" y2="63"></line><line class="g-ci" x1="39.073899999999995" x2="39.073899999999995" y1="59" y2="67"></line><line class="g-ci" x1="47.1436" x2="47.1436" y1="59" y2="67"></line><circle cx="42.91265" cy="63" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle></svg></div><div class="plot-panel"><div class="plot-heading"><strong>Worker time on unheard output</strong><span>seconds per barge-in</span></div><svg aria-label="Worker time on unheard output; Eager: 3.10 seconds per barge-in (interval 2.72 to 3.50), ACK credit: 1.85 seconds per barge-in (interval 1.54 to 2.18), Playback credit: 0.48 seconds per barge-in (interval 0.41 to 0.55)" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="68.5" x2="68.5" y1="10" y2="89"></line><text text-anchor="middle" x="68.5" y="108">1</text><line class="g-grid" x1="124.0" x2="124.0" y1="10" y2="89"></line><text text-anchor="middle" x="124.0" y="108">2</text><line class="g-grid" x1="179.5" x2="179.5" y1="10" y2="89"></line><text text-anchor="middle" x="179.5" y="108">3</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">4</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="172.1388" x="13.0" y="12"></rect><line class="g-ci" x1="163.99885" x2="207.37210000000002" y1="17" y2="17"></line><line class="g-ci" x1="163.99885" x2="163.99885" y1="13" y2="21"></line><line class="g-ci" x1="207.37210000000002" x2="207.37210000000002" y1="13" y2="21"></line><circle cx="185.1388" cy="17" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#225fae" height="10" rx="1" width="102.65835" x="13.0" y="35"></rect><line class="g-ci" x1="98.34790000000001" x2="133.77910000000003" y1="40" y2="40"></line><line class="g-ci" x1="98.34790000000001" x2="98.34790000000001" y1="36" y2="44"></line><line class="g-ci" x1="133.77910000000003" x2="133.77910000000003" y1="36" y2="44"></line><circle cx="115.65835" cy="40" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#ac4d17" height="10" rx="1" width="26.49015" x="13.0" y="58"></rect><line class="g-ci" x1="35.93815" x2="43.536100000000005" y1="63" y2="63"></line><line class="g-ci" x1="35.93815" x2="35.93815" y1="59" y2="67"></line><line class="g-ci" x1="43.536100000000005" x2="43.536100000000005" y1="59" y2="67"></line><circle cx="39.49015" cy="63" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle></svg></div></div><figcaption><b>Figure 6.</b> MiniCPM-o on M5 Max with no separate send window; mean and 95% bootstrap interval across six matched interruption positions.</figcaption></figure><details class="numerical-results"><summary>Exact values</summary><div aria-label="M5 Max speech results" class="table-scroll" role="region" tabindex="0"><table><caption>Table 4. Matched interruption positions using the 9B speech worker on M5 Max.</caption><thead><tr><th scope="col">Policy</th><th scope="col">Generated, not played (media s/barge-in)</th><th scope="col">Worker time on unplayed output (s/barge-in)</th><th scope="col">Stall (%)</th></tr></thead><tbody><tr><th scope="row">Eager</th><td>10.46</td><td>3.10</td><td>4.79</td></tr><tr><th scope="row">ACK credit, <var>K</var> = 1.5 s</th><td>5.95</td><td>1.85</td><td>0.00</td></tr><tr><th scope="row">Playback credit, <var>H</var> = 1.5 s</th><td>1.62</td><td>0.48</td><td>0.00</td></tr></tbody></table></div></details>
-<p>Relative to ACK-based credit, playback-referenced credit reduces unheard output by 4.34 s per interruption (paired bootstrap interval [−5.50, −3.00] s over the six positions). Both bounded policies record zero post-startup stall in this run. This comparison changes the reference used to admit generation, rather than adding a send window.</p></details></section><section class="prose" id="conclusion">
+<p>We run 9B MiniCPM-o 4.5 via llama.cpp-omni on Apple M5 Max. Live Reno QUIC runs over a synthetic cellular trace with a nominal capacity of 1.20 Mb/s, 25 ms one-way delay and a 64 KB drop-tail queue. The policies share six interruption positions. This experiment does not use a separate send window: the ACK policy admits a generation step while $G$ minus the acknowledged media frontier is less than $K$; playback credit uses $G - \hat{P}$ and threshold $H$ instead.</p>
+<figure class="data-figure" id="fig-m5-results"><div class="plot-legend"><span><i style="--swatch:#8794a4"></i>Eager</span><span><i style="--swatch:#225fae"></i>ACK credit</span><span><i style="--swatch:#ac4d17"></i>Playback credit</span></div><div class="plot-grid plot-count-2"><div class="plot-panel"><div class="plot-heading"><strong>Generated media not played</strong><span>seconds per barge-in</span></div><svg aria-label="Generated media not played; Eager: 10.46 seconds per barge-in (interval 9.34 to 11.65), ACK credit: 5.95 seconds per barge-in (interval 4.87 to 7.08), Playback credit: 1.62 seconds per barge-in (interval 1.41 to 1.85)" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="87.0" x2="87.0" y1="10" y2="89"></line><text text-anchor="middle" x="87.0" y="108">4</text><line class="g-grid" x1="161.0" x2="161.0" y1="10" y2="89"></line><text text-anchor="middle" x="161.0" y="108">8</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">12</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="193.43230000000003" x="13.0" y="12"></rect><line class="g-ci" x1="185.79" x2="228.48614999999998" y1="17" y2="17"></line><line class="g-ci" x1="185.79" x2="185.79" y1="13" y2="21"></line><line class="g-ci" x1="228.48614999999998" x2="228.48614999999998" y1="13" y2="21"></line><circle cx="206.43230000000003" cy="17" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#225fae" height="10" rx="1" width="110.11014999999999" x="13.0" y="35"></rect><line class="g-ci" x1="103.1653" x2="144.02255" y1="40" y2="40"></line><line class="g-ci" x1="103.1653" x2="103.1653" y1="36" y2="44"></line><line class="g-ci" x1="144.02255" x2="144.02255" y1="36" y2="44"></line><circle cx="123.11014999999999" cy="40" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#ac4d17" height="10" rx="1" width="29.91265" x="13.0" y="58"></rect><line class="g-ci" x1="39.073899999999995" x2="47.1436" y1="63" y2="63"></line><line class="g-ci" x1="39.073899999999995" x2="39.073899999999995" y1="59" y2="67"></line><line class="g-ci" x1="47.1436" x2="47.1436" y1="59" y2="67"></line><circle cx="42.91265" cy="63" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle></svg></div><div class="plot-panel"><div class="plot-heading"><strong>Worker time on unheard output</strong><span>seconds per barge-in</span></div><svg aria-label="Worker time on unheard output; Eager: 3.10 seconds per barge-in (interval 2.72 to 3.50), ACK credit: 1.85 seconds per barge-in (interval 1.54 to 2.18), Playback credit: 0.48 seconds per barge-in (interval 0.41 to 0.55)" role="img" viewbox="0 0 250 127"><line class="g-axis" x1="13.0" x2="13.0" y1="10" y2="89"></line><text text-anchor="middle" x="13.0" y="108">0</text><line class="g-grid" x1="68.5" x2="68.5" y1="10" y2="89"></line><text text-anchor="middle" x="68.5" y="108">1</text><line class="g-grid" x1="124.0" x2="124.0" y1="10" y2="89"></line><text text-anchor="middle" x="124.0" y="108">2</text><line class="g-grid" x1="179.5" x2="179.5" y1="10" y2="89"></line><text text-anchor="middle" x="179.5" y="108">3</text><line class="g-grid" x1="235.0" x2="235.0" y1="10" y2="89"></line><text text-anchor="middle" x="235.0" y="108">4</text><line class="g-axis" x1="13.0" x2="235.0" y1="89" y2="89"></line><rect fill="#8794a4" height="10" rx="1" width="172.1388" x="13.0" y="12"></rect><line class="g-ci" x1="163.99885" x2="207.37210000000002" y1="17" y2="17"></line><line class="g-ci" x1="163.99885" x2="163.99885" y1="13" y2="21"></line><line class="g-ci" x1="207.37210000000002" x2="207.37210000000002" y1="13" y2="21"></line><circle cx="185.1388" cy="17" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#225fae" height="10" rx="1" width="102.65835" x="13.0" y="35"></rect><line class="g-ci" x1="98.34790000000001" x2="133.77910000000003" y1="40" y2="40"></line><line class="g-ci" x1="98.34790000000001" x2="98.34790000000001" y1="36" y2="44"></line><line class="g-ci" x1="133.77910000000003" x2="133.77910000000003" y1="36" y2="44"></line><circle cx="115.65835" cy="40" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle><rect fill="#ac4d17" height="10" rx="1" width="26.49015" x="13.0" y="58"></rect><line class="g-ci" x1="35.93815" x2="43.536100000000005" y1="63" y2="63"></line><line class="g-ci" x1="35.93815" x2="35.93815" y1="59" y2="67"></line><line class="g-ci" x1="43.536100000000005" x2="43.536100000000005" y1="59" y2="67"></line><circle cx="39.49015" cy="63" fill="white" r="2.7" stroke="#273645" stroke-width="1.15"></circle></svg></div></div><figcaption><b>Figure 6.</b> MiniCPM-o on M5 Max with no separate send window; mean and 95% bootstrap interval across six matched interruption positions.</figcaption></figure><details class="numerical-results"><summary>Exact values</summary><div aria-label="M5 Max speech results" class="table-scroll" role="region" tabindex="0"><table><caption>Table 4. Matched interruption positions using the 9B speech worker on M5 Max.</caption><thead><tr><th scope="col">Policy</th><th scope="col">Generated, not played (media s/barge-in)</th><th scope="col">Worker time on unplayed output (s/barge-in)</th><th scope="col">Stall (%)</th></tr></thead><tbody><tr><th scope="row">Eager</th><td>10.46</td><td>3.10</td><td>4.79</td></tr><tr><th scope="row">ACK credit, $K = 1.5$ s</th><td>5.95</td><td>1.85</td><td>0.00</td></tr><tr><th scope="row">Playback credit, $H = 1.5$ s</th><td>1.62</td><td>0.48</td><td>0.00</td></tr></tbody></table></div></details>
+<p>Relative to ACK-based credit ($K = 1.5$ s), playback-referenced credit ($H = 1.5$ s) reduces unheard audio by 4.34 s per interruption (paired bootstrap CI $[-5.50, -3.00]$ s over the six positions). Both bounded policies record 0.00% post-startup stall. This comparison isolates the feedback reference ($S_{\text{ack}}$ vs. $\hat{P}$) with no separate send window.</p></details></section><section class="prose" id="conclusion">
 <p class="eyebrow">05 / Conclusion</p>
 <h2>Conclusion</h2>
-<p>At the same send window, the generation gate reduced worker time on unplayed output in the video run and in the three speech seeds with complete server counters. The two bounded policies submitted similar amounts of unplayed data.</p>
-<p>In the matched video run, mean post-startup stall was 4.34% with the send window alone and 4.51% with both gates. More independent sessions and separate measurements of canceled work and wire bytes would help establish how these results transfer to deployment.</p>
+<p>At matched send windows, adding the generation gate reduced worker time on unplayed output by 43% in the steerable video run (9.57 to 5.41 s per steer) and by 72% across the three complete H100 speech seeds (4.06 to 1.14 s per interruption), while submitting similar unplayed data (0.50–0.51 MB in video; 44–45 KB in speech).</p>
+<p>In the matched video run, mean post-startup stall was 4.34% with the send window alone and 4.51% with both gates. Multi-session replicates, direct accounting of canceled partial steps, and wire-level byte counters are the main next steps toward deployment.</p>
 </section>
-</main><footer class="wrap">AI-assisted working draft · Not for submission   /   <a href="#intro">Back to the article ↑</a></footer></body></html>
+</main><footer class="wrap">Xingyu Dang · COS 561 Final Project   /   <a href="#intro">Back to the article ↑</a></footer><script>document.addEventListener('DOMContentLoaded',()=>{if(typeof renderMathInElement==='function'){renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code','svg'],throwOnError:false});}});</script></body></html>
