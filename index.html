@@ -6,7 +6,7 @@
 <p class="kicker">COS 561 · Systems project</p>
 <h1>Generative Transport</h1>
 <p class="dek">Playback-aware generation and send scheduling for interruptible speech and video.</p>
-<p class="byline">Xingyu Dang · December 2026 · <a href="https://github.com/dangxingyu/generative-transport">GitHub</a> · <a href="https://github.com/dangxingyu/generative-transport/blob/main/docs/Generative_Transport_Report.pdf">Report PDF</a></p>
+<p class="byline">Xingyu Dang · December 2026 · <a href="https://github.com/dangxingyu/generative-transport">GitHub</a> · <a href="assets/Generative_Transport_Report.pdf">Report PDF</a></p>
 <nav aria-label="Contents" class="contents"><a href="#intro">Introduction</a><a href="#design">Design</a><a href="#recordings">Recordings</a><a href="#evaluation">Evaluation</a><a href="#conclusion">Conclusion</a></nav>
 </div>
 <section class="summary"><h2>TL;DR</h2><p>Generative Transport uses client playback reports to bound model generation and media submission separately. In a six-steer video run, adding generation credit at the same send window reduces worker time on unplayed output from 9.57 to 5.41 seconds per steer. Mean post-startup stall is 4.34% with the send window alone and 4.51% with both controls.</p></section><section class="band" id="interactive"><h2 class="section-title">Interrupt the stream</h2><figure aria-label="Interactive illustration of speech discarded on interruption" id="gt-interrupt">
