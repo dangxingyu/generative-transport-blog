@@ -33,7 +33,7 @@
 
   <rect class="gate" x="330" y="104" width="242" height="84" rx="8"/>
   <text class="bt" x="346" y="134">Generation gate</text>
-  <text class="fx" x="346" y="168">G − P<tspan dy="5" font-size="14">r</tspan><tspan dy="-5"> </tspan>&lt; H</text>
+  <text class="fx" x="346" y="168">G − P̂ &lt; H</text>
 
   <rect class="box" x="40" y="240" width="230" height="84" rx="8"/>
   <text class="bt" x="56" y="270">Server reserve</text>
@@ -41,7 +41,7 @@
 
   <rect class="gate" x="330" y="240" width="242" height="84" rx="8"/>
   <text class="bt" x="346" y="270">Send gate</text>
-  <text class="fx" x="346" y="304">chunk end − P<tspan dy="5" font-size="14">r</tspan><tspan dy="-5"> </tspan>≤ W</text>
+  <text class="fx" x="346" y="304">chunk end − P̂ ≤ W</text>
 
   <rect class="ctl" x="40" y="372" width="532" height="78" rx="8"/>
   <text class="bt" x="56" y="402">Epoch controller</text>
@@ -91,7 +91,7 @@
   <!-- reports: reporter -> network -> both gates -->
   <path class="fb" d="M890 323 L612 323 L612 160 L576 160" marker-end="url(#ar)"/>
   <path class="fb" d="M612 262 L576 262" marker-end="url(#ar)"/>
-  <text class="lr" x="640" y="368">P reports → P<tspan dy="5" font-size="13">r</tspan></text>
+  <text class="lr" x="640" y="368">P reports → P̂</text>
   <!-- cancel: user -> network -> epoch controller -->
   <path class="fb" d="M890 415 L576 415" marker-end="url(#ar)"/>
   <text class="lr" x="640" y="406">CANCEL</text>
